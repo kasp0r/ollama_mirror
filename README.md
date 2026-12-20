@@ -402,6 +402,85 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
 | `OLLAMA_MIRROR_API_HOST` / `OLLAMA_MIRROR_API_PORT` | `127.0.0.1` / `8765` |
 
+## Architecture
+
+Ollama Mirror sits between online model sources and local storage. It keeps
+its own content-addressed mirror and talks to the Ollama daemon through its
+HTTP API; it never writes directly to the daemon's model directory.
+
+```mermaid
+flowchart LR
+    subgraph Clients["Users and automation"]
+        TUI["Textual TUI"]
+        CLI["Typer CLI"]
+        API["FastAPI service<br/>future MCP"]
+    end
+
+    subgraph App["Ollama Mirror"]
+        Service["MirrorService"]
+        Store["Mirror store<br/>index, manifests, blobs"]
+        Config["Configuration<br/>env, .env, TOML"]
+        Config --> Service
+        Service --> Store
+    end
+
+    subgraph Online["Internet - needed only for discovery and mirroring"]
+        Registry["Ollama registry<br/>registry.ollama.ai"]
+        Catalog["Ollama library<br/>ollama.com"]
+    end
+
+    subgraph Local["Local machine or LAN"]
+        MirrorDisk[("Mirror disk<br/>./data/ollama_mirror")]
+        Daemon["Ollama daemon<br/>HTTP API :11434"]
+        OllamaDisk[("Ollama model disk<br/>configured model store")]
+    end
+
+    TUI --> Service
+    CLI --> Service
+    API --> Service
+    Service --> Registry
+    Service --> Catalog
+    Store --> MirrorDisk
+    Service -->|"offline restore: upload blobs + create"| Daemon
+    Service -->|"optional online pull"| Daemon
+    Daemon -->|"manages"| OllamaDisk
+```
+
+The mirror disk and the Ollama model disk can be the same filesystem or
+separate disks. The TUI reports used/available space for both. Because
+restores use the Ollama API, the daemon can run as another user, in a
+container, or on another machine.
+
+### Mirror and restore flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant M as Ollama Mirror
+    participant R as Ollama Registry
+    participant MD as Mirror disk
+    participant O as Ollama Daemon
+    participant OD as Ollama model disk
+
+    U->>M: mirror pull model:tag
+    M->>R: GET manifest
+    R-->>M: manifest, config and layers
+    M->>R: GET blobs (resumable)
+    R-->>M: blob data
+    M->>M: verify SHA-256 digests
+    M->>MD: write blobs, manifest and index
+
+    Note over U,OD: Later, with no internet connection
+    U->>M: mirror import model:tag
+    M->>MD: read manifest and blobs
+    M->>O: HEAD /api/blobs/{digest}
+    alt blob is missing
+        M->>O: POST /api/blobs/{digest}
+    end
+    M->>O: POST /api/create
+    O->>OD: store the model
+```
+
 ## How offline restore works
 
 A mirrored tag consists of an OCI-style manifest plus config/layer blobs. To
