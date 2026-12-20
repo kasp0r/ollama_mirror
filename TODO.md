@@ -161,8 +161,9 @@ model, check progress, and import it offline.
 - [ ] Verify blob digests on read paths where practical (not just on download).
 - [ ] Add file permission checks and clear errors for read-only mirror dirs.
 - [ ] Test on Linux, macOS and Windows (or document unsupported platforms).
-- [ ] Add Dockerfile and docker-compose example (API + mounted mirror).
+- [x] Add Dockerfile and docker-compose example (API + mounted mirror).
 - [ ] Add systemd service/timer examples for scheduled catalog/mirror refresh.
+- [ ] Publish the container image to a registry with multi-arch builds.
 - [ ] Build wheels/sdist; publish to PyPI.
 - [ ] Add release automation and changelog (`CHANGELOG.md`).
 - [ ] Add performance benchmarks: 100+ GB mirror, many tags, many blobs.

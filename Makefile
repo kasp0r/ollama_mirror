@@ -1,4 +1,4 @@
-.PHONY: install test lint typecheck format check run-tui serve
+.PHONY: install test lint typecheck format check run-tui serve docker-build docker-up docker-down docker-tui docker-cli
 
 install:
 	pip install -e '.[dev]'

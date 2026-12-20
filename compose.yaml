@@ -1,0 +1,70 @@
+name: ollama-mirror
+
+# Linux-first configuration: host networking lets the container reach an
+# Ollama daemon that is bound to 127.0.0.1 on the host.
+#
+# Docker Desktop users can instead remove `network_mode: host`, add:
+#   extra_hosts:
+#     - "host.docker.internal:host-gateway"
+# and set OLLAMA_MIRROR_OLLAMA_HOST=http://host.docker.internal:11434.
+# For the API, publish it explicitly with:
+#   ports:
+#     - "127.0.0.1:8765:8765"
+
+x-common: &common
+  build:
+    context: .
+    args:
+      UID: ${OLLAMA_MIRROR_UID:-1000}
+      GID: ${OLLAMA_MIRROR_GID:-1000}
+  image: ollama-mirror:local
+  network_mode: host
+  init: true
+  user: "${OLLAMA_MIRROR_UID:-1000}:${OLLAMA_MIRROR_GID:-1000}"
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  environment:
+    OLLAMA_MIRROR_MIRROR_DIR: /data
+    OLLAMA_MIRROR_OLLAMA_HOST: ${OLLAMA_MIRROR_OLLAMA_HOST:-http://127.0.0.1:11434}
+    OLLAMA_MIRROR_API_HOST: 127.0.0.1
+    OLLAMA_MIRROR_API_PORT: ${OLLAMA_MIRROR_API_PORT:-8765}
+    OLLAMA_MIRROR_LOG_LEVEL: ${OLLAMA_MIRROR_LOG_LEVEL:-INFO}
+    OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS: ${OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS:-3}
+  volumes:
+    - type: bind
+      source: ${OLLAMA_MIRROR_HOST_DIR:-/mnt/8tb/backups/ollama_mirror}
+      target: /data
+
+services:
+  api:
+    <<: *common
+    command: ["serve"]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  tui:
+    <<: *common
+    profiles: ["tui"]
+    command: ["tui"]
+    stdin_open: true
+    tty: true
+
+  cli:
+    <<: *common
+    profiles: ["cli"]
+    entrypoint: ["ollama-mirror"]
+    command: ["--help"]

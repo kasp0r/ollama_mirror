@@ -34,6 +34,8 @@ src/ollama_mirror/
   mcp/               Reserved for the future MCP server
   cli.py             Typer CLI
 tests/               pytest suite (network is mocked with respx)
+Dockerfile           Container image (non-root, /data volume)
+compose.yaml         API/TUI/CLI services with host networking
 ```
 
 ### Data flow
@@ -66,7 +68,12 @@ ollama-mirror mirror pull qwen3:4b
 ollama-mirror mirror import qwen3:4b
 ollama-mirror tui
 ollama-mirror serve
-```
+
+# Docker (Linux host networking; mirror mounted at /data)
+docker build -t ollama-mirror:local .
+docker compose up -d --build api
+docker compose --profile tui run --rm tui
+docker compose --profile cli run --rm cli mirror list
 
 ## Conventions and invariants
 
@@ -127,7 +134,8 @@ ollama-mirror serve
 - Do not add telemetry or external calls beyond the configured registry,
   catalog and Ollama daemon.
 - The API currently has no authentication; bind it to localhost unless you add
-  auth and TLS.
+  auth and TLS. This applies inside containers too: do not publish an
+  unauthenticated API on a public interface.
 - Model files are large; check free disk space before large mirror operations.
 
 ## Useful environment variables
