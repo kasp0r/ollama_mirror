@@ -65,7 +65,10 @@ async def test_tui_config_save(
 
 @pytest.mark.asyncio
 async def test_tag_picker_multi_select(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    tag_requests: list[str] = []
+
     async def fake_tags(self, name: str, refresh: bool = False) -> list[ModelTag]:
+        tag_requests.append(name)
         return [
             ModelTag(
                 name="qwen3:4b",
@@ -117,6 +120,9 @@ async def test_tag_picker_multi_select(settings: Settings, monkeypatch: pytest.M
         await pilot.press("enter")
         await pilot.pause()
         assert captured == [["qwen3:4b", "qwen3:8b"]]
+        # The tag table must not leak row events into the main model table.
+        assert app.current_model == "qwen3"
+        assert tag_requests == ["qwen3"]
 
         # Reopen the picker and verify the p and a shortcuts.
         app.current_model = "qwen3"
@@ -130,3 +136,4 @@ async def test_tag_picker_multi_select(settings: Settings, monkeypatch: pytest.M
         await pilot.press("p")
         await pilot.pause()
         assert captured[-1] == ["qwen3:4b", "qwen3:8b"]
+        assert tag_requests == ["qwen3", "qwen3"]

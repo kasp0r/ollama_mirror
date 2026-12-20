@@ -194,6 +194,7 @@ class TagScreen(ModalScreen[list[str] | None]):
             self.current_tag = str(event.row_key.value)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        event.stop()
         if self.selected:
             self.dismiss([name for name in self.tag_order if name in self.selected])
         elif event.row_key.value:
@@ -405,10 +406,14 @@ class MirrorApp(App[None]):
             self._apply_filters()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id != "models":
+            return
         if event.row_key.value:
             self.current_model = str(event.row_key.value)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id != "models":
+            return
         if event.row_key.value:
             self.current_model = str(event.row_key.value)
             self.action_show_tags()
