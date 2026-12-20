@@ -408,6 +408,11 @@ class MirrorApp(App[None]):
         if event.row_key.value:
             self.current_model = str(event.row_key.value)
 
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.row_key.value:
+            self.current_model = str(event.row_key.value)
+            self.action_show_tags()
+
     # ---------------------------------------------------------------- actions
     def action_refresh(self) -> None:
         self.refresh_data()
