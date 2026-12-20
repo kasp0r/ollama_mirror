@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import ClassVar
 
@@ -10,7 +11,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
 
 from ..config import Settings, get_settings, reset_settings_cache
 from ..models import (
@@ -19,6 +20,7 @@ from ..models import (
     MirrorModel,
     MirrorStats,
     ModelQuery,
+    ModelTag,
     ProgressEvent,
     utcnow,
 )
@@ -72,28 +74,63 @@ def _format_disk_usage(total: int | None, used: int | None, free: int | None) ->
     )
 
 
-class TagScreen(ModalScreen[str | None]):
-    """Modal showing the tags of one model family."""
+def _entry_ref(entry: MirrorModel) -> ModelRef:
+    return ModelRef(
+        host=entry.registry,
+        namespace=entry.namespace,
+        model=entry.name,
+        tag=entry.tag,
+        digest=entry.digest,
+    )
+
+
+class TagScreen(ModalScreen[list[str] | None]):
+    """Modal for selecting one or more tags of a model family."""
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        Binding("escape", "close", "Close")
+        Binding("escape", "close", "Close"),
+        Binding("space", "toggle_select", "Select"),
+        Binding("a", "select_all", "All"),
+        Binding("p", "confirm", "Mirror"),
+        Binding("d", "delete_tags", "Delete"),
     ]
 
-    def __init__(self, service: MirrorService, model: str) -> None:
+    def __init__(
+        self,
+        service: MirrorService,
+        model: str,
+        on_delete: Callable[[list[ModelRef]], None] | None = None,
+    ) -> None:
         super().__init__()
         self.service = service
         self.model = model
-        self.tags: dict[str, str] = {}
+        self.on_delete = on_delete
+        self.tags: dict[str, ModelTag] = {}
+        self.tag_order: list[str] = []
+        self.selected: set[str] = set()
+        self.current_tag: str | None = None
+        self.mirrored_tags: set[str] = set()
+        self.mirrored_refs: dict[str, list[ModelRef]] = {}
 
     def compose(self) -> ComposeResult:
         with Vertical(id="tag-dialog"):
-            yield Static(f"Tags for {self.model} (Enter mirrors a tag)", id="tag-title")
+            yield Static(f"Tags for {self.model}", id="tag-title")
+            yield Static(
+                "Space select · a all · p/Enter mirror · d delete · Esc close",
+                id="tag-help",
+            )
             yield DataTable(id="tags-table", cursor_type="row")
-            yield Static("Esc to close", classes="help")
+            yield Static("Loading tags…", id="tag-summary")
 
     def on_mount(self) -> None:
         table = self.query_one("#tags-table", DataTable)
-        table.add_columns("Tag", "Size", "Context", "Quantization", "Updated")
+        table.add_column("", key="sel", width=3)
+        table.add_column("Tag", key="tag")
+        table.add_column("Size", key="size")
+        table.add_column("Context", key="context")
+        table.add_column("Quantization", key="quantization")
+        table.add_column("Updated", key="updated")
+        table.add_column("Mirrored", key="mirrored")
         self.load_tags()
 
     @work(exclusive=True, group="tags")
@@ -103,26 +140,147 @@ class TagScreen(ModalScreen[str | None]):
             tags = await self.service.catalog_tags(self.model)
         except Exception as exc:
             self.query_one("#tag-title", Static).update(f"Failed to load tags: {exc}")
+            self.query_one("#tag-summary", Static).update("")
             return
+        try:
+            mirrored = await self.service.mirror_models()
+            matching = [entry for entry in mirrored if entry.name == self.model]
+            self.mirrored_tags = {entry.tag for entry in matching}
+            self.mirrored_refs = {}
+            for entry in matching:
+                self.mirrored_refs.setdefault(entry.display_name, []).append(_entry_ref(entry))
+        except Exception:
+            self.mirrored_tags = set()
+            self.mirrored_refs = {}
         for tag in tags:
-            self.tags[tag.name] = tag.tag
+            self.tags[tag.name] = tag
+            self.tag_order.append(tag.name)
             table.add_row(
+                "",
                 tag.name,
                 tag.size_display or format_bytes(tag.size_bytes),
                 tag.context_display or "-",
                 tag.quantization or "-",
                 tag.updated_text or "-",
+                "✓" if tag.tag in self.mirrored_tags else "",
                 key=tag.name,
             )
         if not tags:
             self.query_one("#tag-title", Static).update(f"No tags found for {self.model}")
+        elif self.current_tag is None:
+            self.current_tag = self.tag_order[0]
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        if not self.selected:
+            message = "No tags selected (Enter mirrors the highlighted tag)"
+        else:
+            total = sum(self.tags[name].size_bytes or 0 for name in self.selected)
+            unknown = sum(1 for name in self.selected if not self.tags[name].size_bytes)
+            message = f"{len(self.selected)} selected · {format_bytes(total)}"
+            if unknown:
+                message += f" · {unknown} size(s) unknown"
+        self.query_one("#tag-summary", Static).update(message)
+
+    def _refresh_marks(self) -> None:
+        table = self.query_one("#tags-table", DataTable)
+        for name in self.tag_order:
+            table.update_cell(name, "sel", "●" if name in self.selected else "")
+
+    def action_toggle_select(self) -> None:
+        if not self.current_tag:
+            return
+        if self.current_tag in self.selected:
+            self.selected.remove(self.current_tag)
+        else:
+            self.selected.add(self.current_tag)
+        self._refresh_marks()
+        self._update_summary()
+
+    def action_select_all(self) -> None:
+        if self.tag_order and all(name in self.selected for name in self.tag_order):
+            self.selected.clear()
+        else:
+            self.selected.update(self.tag_order)
+        self._refresh_marks()
+        self._update_summary()
+
+    def action_confirm(self) -> None:
+        if self.selected:
+            self.dismiss([name for name in self.tag_order if name in self.selected])
+        elif self.current_tag:
+            self.dismiss([self.current_tag])
+
+    def action_delete_tags(self) -> None:
+        tag_names = (
+            [name for name in self.tag_order if name in self.selected]
+            if self.selected
+            else ([self.current_tag] if self.current_tag else [])
+        )
+        refs: list[ModelRef] = []
+        for name in tag_names:
+            refs.extend(self.mirrored_refs.get(name, []))
+        if not refs:
+            self.notify("Selected tag(s) are not in the mirror", severity="warning")
+            return
+        if self.on_delete is not None:
+            self.on_delete(refs)
+
+    def reload(self) -> None:
+        self.tags.clear()
+        self.tag_order.clear()
+        self.selected.clear()
+        self.mirrored_tags.clear()
+        self.mirrored_refs.clear()
+        self.current_tag = None
+        self.query_one("#tags-table", DataTable).clear()
+        self.load_tags()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key.value:
+            self.current_tag = str(event.row_key.value)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.row_key.value:
-            self.dismiss(str(event.row_key.value))
+        event.stop()
+        if self.selected:
+            self.dismiss([name for name in self.tag_order if name in self.selected])
+        elif event.row_key.value:
+            self.dismiss([str(event.row_key.value)])
 
     def action_close(self) -> None:
         self.dismiss(None)
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    """Small yes/no confirmation dialog."""
+
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("y", "yes", "Yes"),
+        Binding("n", "no", "No"),
+        Binding("escape", "no", "No"),
+    ]
+
+    def __init__(self, title: str, message: str) -> None:
+        super().__init__()
+        self.dialog_title = title
+        self.message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-dialog"):
+            yield Static(self.dialog_title, id="confirm-title")
+            yield Static(self.message, id="confirm-message")
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Yes", id="yes", variant="error")
+                yield Button("No", id="no", variant="primary")
+
+    def action_yes(self) -> None:
+        self.dismiss(True)
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
 
 
 class MirrorApp(App[None]):
@@ -142,7 +300,14 @@ class MirrorApp(App[None]):
     #log { height: 8; border-top: solid $primary; }
     #tag-dialog { width: 80%; height: 80%; background: $surface; border: thick $primary; padding: 1; }
     #tag-title { height: 2; }
+    #tag-help { height: 1; color: $text-muted; }
     #tags-table { height: 1fr; }
+    #tag-summary { height: 1; margin-top: 1; }
+    #confirm-dialog { width: 70%; height: auto; max-height: 80%; background: $surface; border: thick $warning; padding: 1; }
+    #confirm-title { text-style: bold; height: auto; }
+    #confirm-message { height: auto; margin: 1 0; }
+    #confirm-buttons { height: auto; }
+    #confirm-buttons Button { margin-right: 1; }
     .help { height: 1; color: $text-muted; }
     """
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -152,8 +317,11 @@ class MirrorApp(App[None]):
         Binding("/", "focus_search", "Search"),
         Binding("space", "toggle_select", "Select"),
         Binding("a", "select_all", "Select all"),
+        Binding("l", "select_local", "Ollama models"),
         Binding("p", "pull", "Mirror"),
+        Binding("P", "mirror_all_tags", "All tags"),
         Binding("i", "import_models", "Import"),
+        Binding("d", "delete", "Delete"),
         Binding("enter", "show_tags", "Tags"),
         Binding("escape", "clear_selection", "Clear"),
     ]
@@ -325,8 +493,17 @@ class MirrorApp(App[None]):
             self._apply_filters()
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id != "models":
+            return
         if event.row_key.value:
             self.current_model = str(event.row_key.value)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.data_table.id != "models":
+            return
+        if event.row_key.value:
+            self.current_model = str(event.row_key.value)
+            self.action_show_tags()
 
     # ---------------------------------------------------------------- actions
     def action_refresh(self) -> None:
@@ -376,25 +553,127 @@ class MirrorApp(App[None]):
         self.selected.clear()
         self._render_table()
 
+    def action_select_local(self) -> None:
+        """Select all catalog model families installed in the Ollama daemon."""
+        catalog_names = {model.name for model in self.catalog}
+        local_names: set[str] = set()
+        for local in self.local:
+            base = local.name.partition(":")[0]
+            if base in catalog_names:
+                local_names.add(base)
+            elif base.startswith("library/"):
+                short = base.removeprefix("library/")
+                if short in catalog_names:
+                    local_names.add(short)
+        if not local_names:
+            self.notify(
+                "No Ollama-installed models found in the catalog",
+                severity="warning",
+            )
+            return
+        if local_names <= self.selected:
+            self.selected -= local_names
+            message = f"Deselected {len(local_names)} Ollama model(s)"
+        else:
+            self.selected |= local_names
+            message = f"Selected {len(local_names)} model(s) installed in Ollama"
+        self._render_table()
+        self.notify(message)
+
     def action_pull(self) -> None:
         names = self._target_models()
         if names:
             self.run_mirror(names)
+
+    def action_mirror_all_tags(self) -> None:
+        self.mirror_all_tags()
+
+    @work(exclusive=True, group="tag-fetch")
+    async def mirror_all_tags(self) -> None:
+        if self.busy:
+            self.notify("Another operation is running", severity="warning")
+            return
+        targets = self._target_models()
+        if not targets:
+            return
+        self.busy = True
+        try:
+            all_tags: list[str] = []
+            total_bytes = 0
+            unknown_sizes = 0
+            models_with_tags = 0
+            for index, name in enumerate(targets, start=1):
+                self._set_status(f"Loading tags for {name} ({index}/{len(targets)})…")
+                tags = await self.service.catalog_tags(name)
+                if not tags:
+                    continue
+                models_with_tags += 1
+                all_tags.extend(tag.name for tag in tags)
+                total_bytes += sum(tag.size_bytes or 0 for tag in tags)
+                unknown_sizes += sum(1 for tag in tags if not tag.size_bytes)
+            all_tags = list(dict.fromkeys(all_tags))
+            if not all_tags:
+                self.notify("No tags found for the selected model(s)", severity="warning")
+                return
+            if unknown_sizes and total_bytes:
+                size_text = f"~{format_bytes(total_bytes)} + {unknown_sizes} unknown size(s)"
+            elif unknown_sizes:
+                size_text = f"unknown ({unknown_sizes} tag(s) without size metadata)"
+            else:
+                size_text = format_bytes(total_bytes)
+            message = (
+                f"{len(all_tags)} tags across {models_with_tags} model(s)\n"
+                f"Combined tag size: {size_text}\n\n"
+                "This may download a large amount of data. Continue?"
+            )
+            self.push_screen(
+                ConfirmScreen("Mirror all tags?", message),
+                lambda confirmed: self._mirror_all_confirmed(confirmed, all_tags),
+            )
+        except Exception as exc:
+            self._write_log(f"[red]Failed to load tags:[/] {exc}")
+            self.notify(str(exc), title="Mirror all tags failed", severity="error")
+        finally:
+            self.busy = False
+
+    def _mirror_all_confirmed(self, confirmed: bool | None, tag_names: list[str]) -> None:
+        if confirmed:
+            self.run_mirror(tag_names)
+
+    def action_delete(self) -> None:
+        targets = self._target_models()
+        if not targets:
+            return
+        refs = [_entry_ref(entry) for entry in self.mirrored if entry.name in targets]
+        if not refs:
+            self.notify("No mirrored tags for the selected model(s)", severity="warning")
+            return
+        self._on_delete_refs(refs)
+
+    def _on_delete_refs(self, refs: list[ModelRef]) -> None:
+        names = [ref.display_name for ref in refs]
+        preview = ", ".join(names[:5])
+        if len(names) > 5:
+            preview += f", … (+{len(names) - 5} more)"
+        message = (
+            f"Remove {len(refs)} mirrored tag(s) from the mirror?\n\n{preview}\n\n"
+            "This does not delete models from the Ollama daemon."
+        )
+        self.push_screen(
+            ConfirmScreen("Delete from mirror?", message),
+            lambda confirmed: self._delete_confirmed(confirmed, refs),
+        )
+
+    def _delete_confirmed(self, confirmed: bool | None, refs: list[ModelRef]) -> None:
+        if confirmed:
+            self.run_remove(refs)
 
     def action_import_models(self) -> None:
         targets = self._target_models()
         if not targets:
             return
         refs = [
-            ModelRef(
-                host=entry.registry,
-                namespace=entry.namespace,
-                model=entry.name,
-                tag=entry.tag,
-                digest=entry.digest,
-            )
-            for entry in self.mirrored
-            if entry.name in targets
+            _entry_ref(entry) for entry in self.mirrored if entry.name in targets
         ]
         if not refs:
             self.notify("No mirrored tags for the selected model(s)", severity="warning")
@@ -403,11 +682,14 @@ class MirrorApp(App[None]):
 
     def action_show_tags(self) -> None:
         if self.current_model:
-            self.push_screen(TagScreen(self.service, self.current_model), self._on_tag_selected)
+            self.push_screen(
+                TagScreen(self.service, self.current_model, on_delete=self._on_delete_refs),
+                self._on_tag_selected,
+            )
 
-    def _on_tag_selected(self, tag_name: str | None) -> None:
-        if tag_name:
-            self.run_mirror([tag_name])
+    def _on_tag_selected(self, tag_names: list[str] | None) -> None:
+        if tag_names:
+            self.run_mirror(tag_names)
 
     def _target_models(self) -> list[str]:
         if self.selected:
@@ -448,6 +730,26 @@ class MirrorApp(App[None]):
         except Exception as exc:
             self._write_log(f"[red]Import failed:[/] {exc}")
             self.notify(str(exc), title="Import failed", severity="error")
+        finally:
+            self.busy = False
+            self._reset_progress()
+
+    @work(exclusive=True, group="operation")
+    async def run_remove(self, refs: list[ModelRef]) -> None:
+        if self.busy:
+            self.notify("Another operation is running", severity="warning")
+            return
+        self.busy = True
+        try:
+            removed = await self.service.remove_from_mirror(refs, gc=True)
+            self._write_log(f"[green]Removed {len(removed)} tag(s) from the mirror[/]")
+            self.notify(f"Removed {len(removed)} tag(s) from the mirror")
+            await self._load_data()
+            if isinstance(self.screen, TagScreen):
+                self.screen.reload()
+        except Exception as exc:
+            self._write_log(f"[red]Remove failed:[/] {exc}")
+            self.notify(str(exc), title="Remove failed", severity="error")
         finally:
             self.busy = False
             self._reset_progress()
