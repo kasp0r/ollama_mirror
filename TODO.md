@@ -1,0 +1,201 @@
+# TODO / Development Plan
+
+## Vision
+
+A reliable, offline-first tool for curating a local mirror of Ollama's **open
+model library**. A user can browse/filter the catalog in a TUI, mirror selected
+models to `/mnt/8tb/backups/ollama_mirror`, and later load those models into an
+Ollama daemon without internet access. The same functionality is available via
+CLI and a local API so a future MCP server (or other clients) can reuse it.
+
+Legend: `[x]` done in the initial scaffold, `[ ]` planned.
+
+---
+
+## Phase 0 - Repository foundation (current)
+
+- [x] `AGENTS.md`, `README.md`, `TODO.md`, `pyproject.toml`, `.gitignore`.
+- [x] Layered package layout: config, models, registry, daemon client, mirror,
+      catalog, service, API, TUI, CLI.
+- [x] Unit tests with mocked registry/daemon and HTML fixtures.
+- [ ] Add CI (GitHub Actions): lint, type-check, test on Python 3.11/3.12.
+- [ ] Add pre-commit hooks (`ruff`, `ruff-format`, `mypy`).
+- [ ] Add `Makefile`/`justfile` for common tasks.
+- [ ] Decide on license and add `LICENSE` file.
+- [ ] Publish development container / devcontainer definition.
+
+**Exit criteria:** `pip install -e '.[dev]'`, `pytest`, `ruff check`, `mypy`
+all pass on a clean checkout; CI is green.
+
+---
+
+## Phase 1 - Mirror engine (MVP)
+
+### Registry and storage
+- [x] Parse official, namespaced, tagged and fully-qualified model references.
+- [x] Fetch manifests and config/layers from `registry.ollama.ai`.
+- [x] Store blobs by SHA-256, share blobs between tags, keep manifests.
+- [x] Resumable downloads (HTTP Range), retries, checksum verification.
+- [x] Atomic index updates with an advisory lock.
+- [x] `mirror pull`, `mirror list`, `mirror remove`, `mirror verify`.
+- [ ] Verify behavior against a real multi-GB model and interrupted downloads.
+- [ ] Add disk-space preflight (estimate manifest size, fail before filling disk).
+- [ ] Add global bandwidth limiting (`--limit-rate`) and per-host concurrency.
+- [ ] Support authenticated/private registries (token/basic auth, custom CA).
+- [ ] Support registry mirrors/proxies and `registry_url` per model reference.
+- [ ] Add `mirror export`/`mirror import-archive` for portable tar archives.
+- [ ] Add `mirror prune` for stale `.part` files and unreferenced blobs.
+- [ ] Consider hardlink/reflink support when seeding a daemon model directory.
+- [ ] Add structured logging and optional JSON logs.
+
+### Offline restore
+- [x] Upload missing blobs via Ollama API and create model from mirrored layers.
+- [x] Preserve template, parameters, license, system prompt and adapters.
+- [ ] Test restore against a real daemon, including vision/projector models.
+- [ ] Handle multi-model-layer manifests and non-GGUF formats correctly.
+- [ ] Verify created model digest/metadata matches the mirrored tag.
+- [ ] Add `mirror import --all` and import by tag glob (`qwen3:*`).
+- [ ] Add optional direct-seeding mode for a local daemon model directory
+      (documented, opt-in, requires daemon stop/permissions).
+- [ ] Investigate running a local read-only registry endpoint backed by the
+      mirror so `ollama pull` can use it (`OLLAMA_REGISTRY`/custom host).
+- [ ] Handle daemon version differences (older `/api/create` payloads).
+- [ ] Add rollback/cleanup if a restore fails halfway through blob upload.
+
+**Exit criteria:** mirror `qwen3:4b`, delete it from the daemon, disable
+internet, restore it, and run `ollama run qwen3:4b` successfully. Kill a
+multi-GB download mid-way and resume it without corruption. `mirror verify`
+detects a deliberately corrupted blob.
+
+---
+
+## Phase 2 - Catalog, metadata and filtering
+
+- [x] Scrape the public library (name, description, capabilities, parameter
+      sizes, pulls, tag count, updated timestamp).
+- [x] Scrape tag pages on demand (exact display size, context, quantization,
+      digest, relative update date).
+- [x] Cache catalog/tags under the mirror directory with a TTL.
+- [x] Filter by text, capabilities, size range and update date.
+- [ ] Harden parsers against layout changes; add more real-page fixtures.
+- [ ] Add a background `catalog refresh --include-tags` with concurrency,
+      rate limiting and resumable progress.
+- [ ] Store exact tag sizes from registry manifests after mirroring and prefer
+      them over scraped display sizes.
+- [ ] Capture release dates more precisely (tag page timestamps/API where
+      available); distinguish "released" from "updated".
+- [ ] Add model family/architecture metadata (from config blobs) as a filter.
+- [ ] Add "open/local only" toggle to exclude cloud-only entries.
+- [ ] Add sorting by name, size, updated, pulls and downloaded size.
+- [ ] Support community namespaces (`user/model`) in catalog/tag scraping.
+- [ ] Add offline catalog mode: clearly mark stale/missing cache data.
+- [ ] Consider a small SQLite index for faster queries over large catalogs.
+
+**Exit criteria:** filters return correct results online and offline; a full
+catalog + tags refresh is resumable and does not hammer ollama.com.
+
+---
+
+## Phase 3 - TUI
+
+- [x] Catalog table with name/capability/size/date filters.
+- [x] Selection, mirror action, offline import action, tag modal, progress/log.
+- [ ] Add a dedicated mirrored-models view with verify/remove actions.
+- [ ] Add a local daemon view (installed models, delete, pull online).
+- [ ] Add a job/progress panel with per-blob progress and cancel support.
+- [ ] Add confirmation dialogs for destructive actions.
+- [ ] Add keyboard-driven sort and column visibility toggles.
+- [ ] Add disk usage and daemon connectivity indicators to the header/footer.
+- [ ] Add mouse support polish, responsive layout and a help screen.
+- [ ] Add TUI snapshot/smoke tests using Textual's test pilot.
+- [ ] Add accessibility/color-theme checks (no color-only status).
+
+**Exit criteria:** a new user can discover, filter, mirror and offline-import a
+model using only the TUI, including clear error messages when offline.
+
+---
+
+## Phase 4 - API service and job model
+
+- [x] FastAPI app factory, OpenAPI, health/config/status endpoints.
+- [x] Catalog, mirror, daemon and job endpoints.
+- [x] In-memory jobs with polling and WebSocket progress.
+- [ ] Persist job history (SQLite) across restarts.
+- [ ] Add job cancellation (`DELETE /api/v1/jobs/{id}`).
+- [ ] Add request validation limits (max models per request, path safety).
+- [ ] Add authentication (API token), TLS guidance and CORS configuration.
+- [ ] Add rate limiting and structured access logs.
+- [ ] Add pagination to catalog/mirror list responses.
+- [ ] Add `ETag`/cache headers for catalog responses.
+- [ ] Add an async task queue option for multi-process deployments.
+- [ ] Write API integration tests (TestClient + mocked registry/daemon).
+- [ ] Document API versioning policy (`/api/v1`).
+
+**Exit criteria:** TUI can optionally run against a remote API service; API is
+safe to expose on a trusted LAN with a token; long jobs survive client
+reconnects.
+
+---
+
+## Phase 5 - MCP integration
+
+- [ ] Add `mcp` optional dependency and a `ollama-mirror-mcp` entry point.
+- [ ] Implement MCP tools listed in `src/ollama_mirror/mcp/__init__.py` using
+      the official MCP Python SDK (stdio transport first).
+- [ ] Support both in-process (`MirrorService`) and remote (HTTP API) modes.
+- [ ] Add MCP resources for the catalog, mirror index and job status.
+- [ ] Add prompt templates for "recommend a model that fits my disk/RAM".
+- [ ] Add MCP client configuration examples (Claude Desktop, etc.).
+- [ ] Add MCP tool tests and security review (no arbitrary file/URL access).
+
+**Exit criteria:** an MCP client can list/filter models, mirror a selected
+model, check progress, and import it offline.
+
+---
+
+## Phase 6 - Hardening, packaging and release
+
+- [ ] Threat model: path traversal, symlink attacks, malicious manifests,
+      decompression bombs, registry redirects, SSRF, disk exhaustion.
+- [ ] Enforce manifest/blob size limits and safe JSON parsing.
+- [ ] Verify blob digests on read paths where practical (not just on download).
+- [ ] Add file permission checks and clear errors for read-only mirror dirs.
+- [ ] Test on Linux, macOS and Windows (or document unsupported platforms).
+- [ ] Add Dockerfile and docker-compose example (API + mounted mirror).
+- [ ] Add systemd service/timer examples for scheduled catalog/mirror refresh.
+- [ ] Build wheels/sdist; publish to PyPI.
+- [ ] Add release automation and changelog (`CHANGELOG.md`).
+- [ ] Add performance benchmarks: 100+ GB mirror, many tags, many blobs.
+- [ ] Add backup/restore documentation for `mirror-index.json`.
+
+---
+
+## Future ideas
+
+- Scheduled sync policies (e.g. "keep latest 3 tags of these 20 models").
+- Model recommendation based on available RAM/VRAM/disk and task.
+- Mirror-to-mirror sync over SSH/rsync/S3.
+- Deduplication across registries and local Ollama daemon stores.
+- Web UI served by the API.
+- Signature/provenance verification for models.
+- Integration with `ollama launch`/model deployment workflows.
+- Model evaluation/smoke-test after restore (e.g. generate a fixed prompt).
+
+---
+
+## Open questions
+
+1. **Release date semantics:** Ollama exposes "updated" more reliably than
+   "released". Should the UI show both when available, or treat first-seen
+   date as release date?
+2. **Cloud models:** Should cloud-only entries be hidden by default or shown
+   with a clear "not mirrorable" badge?
+3. **Custom registry restore:** Is serving the mirror as a local OCI registry
+   worth the complexity compared with the blob-upload approach?
+4. **Storage layout:** Keep the current Ollama-compatible layout, or add a
+   SQLite/blob-store abstraction to support S3 and other backends?
+5. **Remote API security:** What is the minimum acceptable auth for LAN use?
+6. **Windows support:** Is `fcntl` locking acceptable (Linux-first), or should
+   we abstract locking behind a cross-platform implementation?
+7. **Catalog source:** Should we rely on scraping, or maintain a community
+   metadata repository to reduce breakage and improve release metadata?

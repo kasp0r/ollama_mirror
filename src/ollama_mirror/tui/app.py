@@ -1,0 +1,389 @@
+"""Textual terminal UI for browsing, mirroring and restoring models."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import ClassVar
+
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
+
+from ..config import Settings, get_settings
+from ..models import CatalogModel, LocalModel, MirrorModel, ModelQuery, ProgressEvent, utcnow
+from ..references import ModelRef
+from ..service import MirrorService, parse_refs
+
+CAPABILITY_OPTIONS = [
+    ("All capabilities", "all"),
+    ("Tools", "tools"),
+    ("Vision", "vision"),
+    ("Thinking", "thinking"),
+    ("Embedding", "embedding"),
+    ("Code", "code"),
+]
+SIZE_OPTIONS = [
+    ("Any size", "all"),
+    ("Up to 8 GB", "8"),
+    ("Up to 16 GB", "16"),
+    ("Up to 32 GB", "32"),
+    ("Up to 64 GB", "64"),
+    ("Over 64 GB", "over64"),
+]
+UPDATED_OPTIONS = [
+    ("Any time", "all"),
+    ("Last 30 days", "30"),
+    ("Last 90 days", "90"),
+    ("Last year", "365"),
+]
+
+
+def format_bytes(value: int | None) -> str:
+    if not value:
+        return "-"
+    size = float(value)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1000 or unit == "TB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1000
+    return f"{value} B"
+
+
+class TagScreen(ModalScreen[str | None]):
+    """Modal showing the tags of one model family."""
+
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("escape", "close", "Close")
+    ]
+
+    def __init__(self, service: MirrorService, model: str) -> None:
+        super().__init__()
+        self.service = service
+        self.model = model
+        self.tags: dict[str, str] = {}
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="tag-dialog"):
+            yield Static(f"Tags for {self.model} (Enter mirrors a tag)", id="tag-title")
+            yield DataTable(id="tags-table", cursor_type="row")
+            yield Static("Esc to close", classes="help")
+
+    def on_mount(self) -> None:
+        table = self.query_one("#tags-table", DataTable)
+        table.add_columns("Tag", "Size", "Context", "Quantization", "Updated")
+        self.load_tags()
+
+    @work(exclusive=True, group="tags")
+    async def load_tags(self) -> None:
+        table = self.query_one("#tags-table", DataTable)
+        try:
+            tags = await self.service.catalog_tags(self.model)
+        except Exception as exc:
+            self.query_one("#tag-title", Static).update(f"Failed to load tags: {exc}")
+            return
+        for tag in tags:
+            self.tags[tag.name] = tag.tag
+            table.add_row(
+                tag.name,
+                tag.size_display or format_bytes(tag.size_bytes),
+                tag.context_display or "-",
+                tag.quantization or "-",
+                tag.updated_text or "-",
+                key=tag.name,
+            )
+        if not tags:
+            self.query_one("#tag-title", Static).update(f"No tags found for {self.model}")
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if event.row_key.value:
+            self.dismiss(str(event.row_key.value))
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class MirrorApp(App[None]):
+    TITLE = "Ollama Mirror"
+    SUB_TITLE = "Open model library mirror and offline restore"
+    CSS = """
+    Screen { layout: vertical; }
+    #filters { height: auto; padding: 0 1; }
+    #filters Input { width: 1fr; }
+    #filters Select { width: 24; margin-left: 1; }
+    #models { height: 1fr; }
+    #progress-row { height: 3; padding: 0 1; align: left middle; }
+    #status { width: 1fr; }
+    #progress { width: 40; }
+    #log { height: 8; border-top: solid $primary; }
+    #tag-dialog { width: 80%; height: 80%; background: $surface; border: thick $primary; padding: 1; }
+    #tag-title { height: 2; }
+    #tags-table { height: 1fr; }
+    .help { height: 1; color: $text-muted; }
+    """
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("q", "quit", "Quit"),
+        Binding("r", "refresh", "Refresh"),
+        Binding("/", "focus_search", "Search"),
+        Binding("space", "toggle_select", "Select"),
+        Binding("a", "select_all", "Select all"),
+        Binding("p", "pull", "Mirror"),
+        Binding("i", "import_models", "Import"),
+        Binding("enter", "show_tags", "Tags"),
+        Binding("escape", "clear_selection", "Clear"),
+    ]
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        super().__init__()
+        self.settings = settings or get_settings()
+        self.service = MirrorService(self.settings)
+        self.catalog: list[CatalogModel] = []
+        self.mirrored: list[MirrorModel] = []
+        self.local: list[LocalModel] = []
+        self.view_models: list[CatalogModel] = []
+        self.selected: set[str] = set()
+        self.current_model: str | None = None
+        self.busy = False
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Horizontal(id="filters"):
+            yield Input(placeholder="Filter name or description…", id="search")
+            yield Select(CAPABILITY_OPTIONS, value="all", id="capability", allow_blank=False)
+            yield Select(SIZE_OPTIONS, value="all", id="size", allow_blank=False)
+            yield Select(UPDATED_OPTIONS, value="all", id="updated", allow_blank=False)
+        yield DataTable(id="models", cursor_type="row", zebra_stripes=True)
+        with Horizontal(id="progress-row"):
+            yield Static("Ready", id="status")
+            yield ProgressBar(id="progress", total=1, show_eta=False)
+        yield RichLog(id="log", max_lines=300, markup=True)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#models", DataTable)
+        table.add_column("", key="sel", width=3)
+        table.add_column("Model", key="name", width=28)
+        table.add_column("Capabilities", key="capabilities", width=24)
+        table.add_column("Params", key="params", width=18)
+        table.add_column("Size", key="size", width=12)
+        table.add_column("Updated", key="updated", width=14)
+        table.add_column("Mirror", key="mirror", width=18)
+        table.add_column("Local", key="local", width=18)
+        self.refresh_data()
+
+    # ------------------------------------------------------------------ data
+    @work(exclusive=True, group="refresh")
+    async def refresh_data(self) -> None:
+        await self._load_data()
+
+    async def _load_data(self) -> None:
+        self._set_status("Loading catalog…")
+        try:
+            self.catalog = await self.service.catalog.get_models()
+            self.mirrored = await self.service.mirror_models()
+            try:
+                self.local = await self.service.daemon_models()
+            except Exception as exc:
+                self.local = []
+                self._write_log(f"[yellow]Ollama daemon unavailable:[/] {exc}")
+            self._apply_filters()
+            self._set_status(
+                f"{len(self.catalog)} models · {len(self.mirrored)} mirrored · {len(self.local)} local"
+            )
+        except Exception as exc:
+            self._set_status("Failed to load catalog")
+            self._write_log(f"[red]Catalog error:[/] {exc}")
+            self.notify(str(exc), title="Catalog error", severity="error")
+
+    def _apply_filters(self) -> None:
+        search = self.query_one("#search", Input).value.strip()
+        capability = str(self.query_one("#capability", Select).value)
+        size_option = str(self.query_one("#size", Select).value)
+        updated_option = str(self.query_one("#updated", Select).value)
+
+        query = ModelQuery(text=search or None, sort_by="name")
+        if capability != "all":
+            query.capabilities = [capability]
+        if size_option == "over64":
+            query.min_size_bytes = 64_000_000_000
+        elif size_option != "all":
+            query.max_size_bytes = int(size_option) * 1_000_000_000
+        if updated_option != "all":
+            query.updated_after = utcnow() - timedelta(days=int(updated_option))
+
+        self.view_models = self.service.catalog.filter_models(
+            self.catalog, query, self.mirrored, self.local
+        )
+        self._render_table()
+
+    def _render_table(self) -> None:
+        table = self.query_one("#models", DataTable)
+        cursor_row = table.cursor_row
+        table.clear()
+        mirrored_by_name: dict[str, list[str]] = {}
+        for entry in self.mirrored:
+            mirrored_by_name.setdefault(entry.name, []).append(entry.tag)
+        local_by_name: dict[str, list[str]] = {}
+        for local in self.local:
+            base, _, tag = local.name.partition(":")
+            local_by_name.setdefault(base, []).append(tag or "latest")
+
+        for model in self.view_models:
+            mirror_tags = sorted(mirrored_by_name.get(model.name, []))
+            local_tags = sorted(local_by_name.get(model.name, []))
+            size_range = model.size_range_bytes
+            if size_range:
+                low, high = size_range
+                size = format_bytes(low) if low == high else f"{format_bytes(low)}-{format_bytes(high)}"
+            else:
+                size = ", ".join(model.parameter_sizes) or "-"
+            table.add_row(
+                "●" if model.name in self.selected else "",
+                model.name,
+                ", ".join(model.capabilities) or "-",
+                ", ".join(model.parameter_sizes) or "-",
+                size,
+                model.updated_text or (model.updated_at.date().isoformat() if model.updated_at else "-"),
+                ", ".join(mirror_tags) or "-",
+                ", ".join(local_tags) or "-",
+                key=model.name,
+            )
+        if table.row_count:
+            table.move_cursor(row=min(cursor_row, table.row_count - 1))
+
+    # --------------------------------------------------------------- filtering
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id == "search":
+            self._apply_filters()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id in {"capability", "size", "updated"}:
+            self._apply_filters()
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key.value:
+            self.current_model = str(event.row_key.value)
+
+    # ---------------------------------------------------------------- actions
+    def action_refresh(self) -> None:
+        self.refresh_data()
+
+    def action_focus_search(self) -> None:
+        self.query_one("#search", Input).focus()
+
+    def action_toggle_select(self) -> None:
+        if not self.current_model:
+            return
+        if self.current_model in self.selected:
+            self.selected.remove(self.current_model)
+        else:
+            self.selected.add(self.current_model)
+        table = self.query_one("#models", DataTable)
+        if self.current_model in {model.name for model in self.view_models}:
+            table.update_cell(self.current_model, "sel", "●" if self.current_model in self.selected else "")
+
+    def action_select_all(self) -> None:
+        names = {model.name for model in self.view_models}
+        if names <= self.selected:
+            self.selected -= names
+        else:
+            self.selected |= names
+        self._render_table()
+
+    def action_clear_selection(self) -> None:
+        self.selected.clear()
+        self._render_table()
+
+    def action_pull(self) -> None:
+        names = self._target_models()
+        if names:
+            self.run_mirror(names)
+
+    def action_import_models(self) -> None:
+        targets = self._target_models()
+        if not targets:
+            return
+        refs = parse_refs(
+            [entry.display_name for entry in self.mirrored if entry.name in targets],
+            self.settings,
+        )
+        if not refs:
+            self.notify("No mirrored tags for the selected model(s)", severity="warning")
+            return
+        self.run_import(refs)
+
+    def action_show_tags(self) -> None:
+        if self.current_model:
+            self.push_screen(TagScreen(self.service, self.current_model), self._on_tag_selected)
+
+    def _on_tag_selected(self, tag_name: str | None) -> None:
+        if tag_name:
+            self.run_mirror([tag_name])
+
+    def _target_models(self) -> list[str]:
+        if self.selected:
+            return sorted(self.selected)
+        return [self.current_model] if self.current_model else []
+
+    # ---------------------------------------------------------------- workers
+    @work(exclusive=True, group="operation")
+    async def run_mirror(self, names: list[str]) -> None:
+        if self.busy:
+            self.notify("Another operation is running", severity="warning")
+            return
+        self.busy = True
+        try:
+            refs = parse_refs(names, self.settings)
+            self._write_log(f"Mirroring {', '.join(ref.display_name for ref in refs)}")
+            result = await self.service.pull_to_mirror(refs, progress=self._on_progress)
+            self._write_log(f"[green]Mirrored {len(result)} model(s)[/]")
+            await self._load_data()
+        except Exception as exc:
+            self._write_log(f"[red]Mirror failed:[/] {exc}")
+            self.notify(str(exc), title="Mirror failed", severity="error")
+        finally:
+            self.busy = False
+            self._reset_progress()
+
+    @work(exclusive=True, group="operation")
+    async def run_import(self, refs: list[ModelRef]) -> None:
+        if self.busy:
+            self.notify("Another operation is running", severity="warning")
+            return
+        self.busy = True
+        try:
+            self._write_log(f"Importing {', '.join(ref.display_name for ref in refs)}")
+            result = await self.service.import_to_ollama(refs, progress=self._on_progress)
+            self._write_log(f"[green]Import finished:[/] {result}")
+            await self._load_data()
+        except Exception as exc:
+            self._write_log(f"[red]Import failed:[/] {exc}")
+            self.notify(str(exc), title="Import failed", severity="error")
+        finally:
+            self.busy = False
+            self._reset_progress()
+
+    # --------------------------------------------------------------- progress
+    def _on_progress(self, event: ProgressEvent) -> None:
+        if event.total:
+            self.query_one("#progress", ProgressBar).update(
+                total=max(1, event.total), progress=min(event.completed, event.total)
+            )
+        if event.message and (event.kind == "status" or event.completed == event.total):
+            self._set_status(event.message)
+            self._write_log(event.message)
+
+    def _reset_progress(self) -> None:
+        self.query_one("#progress", ProgressBar).update(total=1, progress=0)
+
+    def _set_status(self, message: str) -> None:
+        self.query_one("#status", Static).update(message)
+
+    def _write_log(self, message: str) -> None:
+        self.query_one("#log", RichLog).write(message)
+
+
+def run_tui(settings: Settings | None = None) -> None:
+    MirrorApp(settings).run()

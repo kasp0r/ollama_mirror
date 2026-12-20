@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from ollama_mirror.catalog import OllamaCatalog, parse_compact_number, parse_relative_date, parse_size_text
+from ollama_mirror.config import Settings
+from ollama_mirror.models import ModelQuery, ModelTag
+
+
+def test_parse_library(settings: Settings, fixtures_dir) -> None:
+    html = (fixtures_dir / "library.html").read_text()
+    models = OllamaCatalog(settings).parse_library(html)
+    assert [model.name for model in models] == ["qwen3", "nomic-embed-text", "some-cloud"]
+    qwen = models[0]
+    assert qwen.description.startswith("Qwen3")
+    assert qwen.capabilities == ["tools", "thinking"]
+    assert qwen.parameter_sizes == ["0.6b", "4b", "30b"]
+    assert qwen.pulls == 48_400_000
+    assert qwen.tags_count == 58
+    assert qwen.updated_at == datetime(2026, 12, 19, 8, 4, tzinfo=UTC)
+    assert models[1].capabilities == ["embedding"]
+    assert models[2].is_cloud is True
+
+
+def test_parse_tags(settings: Settings, fixtures_dir) -> None:
+    html = (fixtures_dir / "tags.html").read_text()
+    tags = OllamaCatalog(settings).parse_tags("qwen3", html)
+    assert [tag.name for tag in tags] == ["qwen3:4b", "qwen3:8b-q4_K_M"]
+    assert tags[0].size_bytes == 2_500_000_000
+    assert tags[0].context_length == 256_000
+    assert tags[0].digest == "359d7dd4bcda"
+    assert tags[0].parameter_size == "4b"
+    assert tags[1].quantization == "q4_K_M"
+    assert tags[1].context_length == 40_000
+    assert tags[1].input_types == ["text"]
+
+
+def test_filter_models(settings: Settings, fixtures_dir) -> None:
+    models = OllamaCatalog(settings).parse_library((fixtures_dir / "library.html").read_text())
+    models[0].tags = [
+        ModelTag(name="qwen3:4b", model="qwen3", tag="4b", size_bytes=2_500_000_000),
+        ModelTag(name="qwen3:30b", model="qwen3", tag="30b", size_bytes=19_000_000_000),
+    ]
+    catalog = OllamaCatalog(settings)
+    assert [m.name for m in catalog.filter_models(models, ModelQuery(text="embed"))] == [
+        "nomic-embed-text"
+    ]
+    assert [m.name for m in catalog.filter_models(models, ModelQuery(capabilities=["embedding"]))] == [
+        "nomic-embed-text"
+    ]
+    # Size filters use exact tag sizes when available, then parameter-size
+    # estimates; models with unknown size are excluded.
+    assert [m.name for m in catalog.filter_models(models, ModelQuery(max_size_bytes=3_000_000_000))] == [
+        "qwen3"
+    ]
+    assert [m.name for m in catalog.filter_models(models, ModelQuery(min_size_bytes=6_000_000_000))] == [
+        "qwen3"
+    ]
+    assert catalog.filter_models(models, ModelQuery(min_size_bytes=20_000_000_000)) == []
+    recent = catalog.filter_models(
+        models, ModelQuery(updated_after=datetime(2026, 1, 1, tzinfo=UTC))
+    )
+    assert [m.name for m in recent] == ["qwen3", "some-cloud"]
+
+
+def test_size_and_date_helpers() -> None:
+    assert parse_compact_number("48.4M") == 48_400_000
+    assert parse_compact_number("2,622") == 2_622
+    assert parse_size_text("5.2GB") == 5_200_000_000
+    assert parse_size_text("523MB") == 523_000_000
+    now = datetime(2026, 12, 20, tzinfo=UTC)
+    assert parse_relative_date("1 year ago", now) == datetime(2025, 12, 20, tzinfo=UTC)
+    assert parse_relative_date("yesterday", now) == datetime(2026, 12, 19, tzinfo=UTC)

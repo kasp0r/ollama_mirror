@@ -1,0 +1,142 @@
+# AGENTS.md
+
+Guidance for AI coding agents and human contributors working on **ollama-mirror**.
+
+## Project purpose
+
+`ollama-mirror` mirrors the [Ollama open model library](https://ollama.com/library)
+into a user-selected directory (default `/mnt/8tb/backups/ollama_mirror`) and
+restores models into a running Ollama daemon when the machine is offline.
+
+It is a Python 3.11+ project with three front-ends over one service layer:
+
+1. A Textual TUI (`ollama-mirror tui`)
+2. A Typer CLI (`ollama-mirror ...`)
+3. A FastAPI service (`ollama-mirror serve`)
+
+A future MCP server should call the same service layer or the HTTP API.
+
+## Architecture
+
+```text
+src/ollama_mirror/
+  config.py          Settings (pydantic-settings, OLLAMA_MIRROR_* env vars)
+  models.py          Shared pydantic models and filter/job types
+  references.py      Model reference parsing and validation
+  registry.py        Ollama registry client (manifests + resumable blob downloads)
+  ollama.py          Ollama daemon API client (tags, pull, blobs, create)
+  mirror.py          Content-addressed mirror store, verification, offline import
+  catalog.py         Ollama library scraper/cache and catalog filtering
+  service.py         MirrorService - business logic shared by all front-ends
+  jobs.py            In-process background job manager for the API
+  api/               FastAPI app, routes, request schemas
+  tui/               Textual UI (catalog, filters, tags, progress)
+  mcp/               Reserved for the future MCP server
+  cli.py             Typer CLI
+tests/               pytest suite (network is mocked with respx)
+```
+
+### Data flow
+
+- **Mirror:** registry manifest -> download config/layers by digest -> verify
+  SHA-256 -> write blob + manifest -> update `mirror-index.json` under lock.
+- **Offline import:** read mirrored manifest -> upload missing blobs to the
+  daemon (`POST /api/blobs/<digest>`) -> create model (`POST /api/create`).
+  This deliberately does **not** write to the daemon's model directory.
+- **Catalog:** scrape `ollama.com/library` and `/library/<model>/tags`, cache
+  under `<mirror_dir>/cache`, and filter through `OllamaCatalog.filter_models`.
+
+## Development setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e '.[dev]'
+pytest
+ruff check .
+mypy src
+```
+
+Run the tool:
+
+```bash
+ollama-mirror status
+ollama-mirror catalog refresh
+ollama-mirror mirror pull qwen3:4b
+ollama-mirror mirror import qwen3:4b
+ollama-mirror tui
+ollama-mirror serve
+```
+
+## Conventions and invariants
+
+- **Async first.** Network operations use `httpx.AsyncClient`; blocking file
+  hashing/writes are wrapped in `asyncio.to_thread` where they run on the event
+  loop.
+- **Pydantic at boundaries.** New API/service inputs and outputs should be
+  pydantic models in `models.py` or `api/schemas.py`.
+- **Content-addressed storage.** Blobs are named `sha256-<hex>` and must be
+  verified before being moved into place. Never trust a download without a
+  digest check.
+- **Atomic writes.** Write to a temporary file and use `os.replace`. The mirror
+  index is protected by an `fcntl` lock in `MirrorStore._locked`.
+- **Resume safely.** Partial downloads use fixed `.part` files, per-blob advisory locks and HTTP Range
+  requests. Do not remove `.part` files belonging to another live process.
+- **No daemon directory writes.** Restoring must use the Ollama HTTP API so it
+  works when the daemon runs as another user or on another machine.
+- **No destructive surprises.** `remove` must only delete blobs unreferenced by
+  another mirrored tag (`garbage_collect`). The CLI asks for confirmation.
+- **Offline first.** Anything that can work from the mirror (import, verify,
+  list) must not require internet access.
+- **No network in unit tests.** Use `respx` and the HTML fixtures in
+  `tests/fixtures/`.
+- **Logging over print.** Library code uses `logging`/progress callbacks; only
+  the CLI may print with Rich.
+
+## Mirror layout
+
+```text
+<mirror_dir>/
+  mirror-index.json
+  .mirror.lock
+  blobs/sha256-<hex>
+  manifests/<registry>/<namespace>/<model>/<tag>.json
+  cache/catalog.json
+  cache/tags/<model>.json
+```
+
+## Adding a feature
+
+1. Add/extend models in `models.py`.
+2. Implement the operation in `MirrorService` (or a lower-level module).
+3. Expose it through CLI, API and TUI as appropriate.
+4. Add tests with mocked network/daemon.
+5. Update `README.md`, this file and `TODO.md`.
+
+## API/MCP notes
+
+- OpenAPI is available at `/docs` and `/openapi.json` when the API is running.
+- Long-running operations return a `Job`; poll `GET /api/v1/jobs/{id}` or use
+  the WebSocket `WS /api/v1/jobs/{id}/events`.
+- The planned MCP tools are listed in `src/ollama_mirror/mcp/__init__.py`.
+
+## Security and safety
+
+- Validate model references (`references.py`) before using them in paths/URLs.
+- Never interpolate unvalidated input into filesystem paths.
+- Do not add telemetry or external calls beyond the configured registry,
+  catalog and Ollama daemon.
+- The API currently has no authentication; bind it to localhost unless you add
+  auth and TLS.
+- Model files are large; check free disk space before large mirror operations.
+
+## Useful environment variables
+
+| Variable | Default |
+|----------|---------|
+| `OLLAMA_MIRROR_MIRROR_DIR` | `/mnt/8tb/backups/ollama_mirror` |
+| `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
+| `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
+| `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
+| `OLLAMA_MIRROR_API_HOST` / `_PORT` | `127.0.0.1` / `8765` |
+| `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
