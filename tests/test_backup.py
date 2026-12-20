@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+import io
+import tarfile
+from pathlib import Path
+
+import pytest
+import respx
+from helpers import MODEL, digest, manifest, mock_registry
+
+from ollama_mirror.config import Settings
+from ollama_mirror.mirror import MirrorError, MirrorStore
+from ollama_mirror.references import blob_filename, parse_model_ref
+from ollama_mirror.registry import RegistryClient
+
+
+async def _seed_source(settings: Settings) -> tuple[MirrorStore, object]:
+    manifest_bytes, blobs, _ = manifest()
+    mock_registry(manifest_bytes, blobs)
+    ref = parse_model_ref("qwen3:4b", default_host="registry.test")
+    store = MirrorStore(settings)
+    async with RegistryClient(settings) as registry:
+        await store.pull(ref, registry)
+    return store, ref
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_backup_restore_and_copy(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    archive = tmp_path / "models.tar"
+    assert source.backup(archive, [ref], verify=True) == archive
+
+    with tarfile.open(archive) as tar:
+        names = set(tar.getnames())
+    assert "backup.json" in names
+    assert "index.json" in names
+    assert "manifests/registry.test/library/qwen3/4b.json" in names
+    assert f"blobs/{blob_filename(digest(MODEL))}" in names
+    assert not any("cache" in name or name.endswith(".part") for name in names)
+
+    target_settings = settings.model_copy(update={"mirror_dir": tmp_path / "target"})
+    target_settings.ensure_directories()
+    target = MirrorStore(target_settings)
+
+    results = target.restore(archive)
+    assert [item.status for item in results] == ["restored"]
+    assert target.get(ref) is not None
+    assert target.verify()[0].ok
+
+    # Restoring the same content again is a no-op.
+    assert target.restore(archive)[0].status == "skipped"
+
+    copy_settings = settings.model_copy(update={"mirror_dir": tmp_path / "copy"})
+    copy_settings.ensure_directories()
+    copied = MirrorStore(copy_settings)
+    results = copied.copy_from(settings.mirror_dir, [ref])
+    assert [item.status for item in results] == ["copied"]
+    assert copied.verify()[0].ok
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_backup_missing_blob(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    (settings.blobs_dir / blob_filename(digest(MODEL))).unlink()
+    with pytest.raises(MirrorError, match="missing"):
+        source.backup(tmp_path / "broken.tar", [ref])
+
+
+def test_restore_rejects_path_traversal(settings: Settings, tmp_path: Path) -> None:
+    archive = tmp_path / "evil.tar"
+    data = b"malicious"
+    with tarfile.open(archive, "w") as tar:
+        info = tarfile.TarInfo("../evil.txt")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    with pytest.raises(MirrorError, match="Unsafe path"):
+        MirrorStore(settings).restore(archive)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_restore_detects_corrupt_blob(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    archive = tmp_path / "models.tar"
+    source.backup(archive, [ref])
+    tampered = tmp_path / "tampered.tar"
+    model_blob = f"blobs/{blob_filename(digest(MODEL))}"
+
+    with tarfile.open(archive) as src, tarfile.open(tampered, "w") as dst:
+        for member in src.getmembers():
+            data = src.extractfile(member).read() if member.isfile() else b""
+            if member.name == model_blob:
+                data = b"corrupted"
+                member.size = len(data)
+            dst.addfile(member, io.BytesIO(data) if member.isfile() else None)
+
+    target_settings = settings.model_copy(update={"mirror_dir": tmp_path / "target"})
+    target_settings.ensure_directories()
+    with pytest.raises(MirrorError, match="mismatch"):
+        MirrorStore(target_settings).restore(tampered)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_import_from_shared_mirror(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    target_settings = settings.model_copy(update={"mirror_dir": tmp_path / "target"})
+    target_settings.ensure_directories()
+
+    respx.post("http://ollama.test/api/show").respond(404, json={"error": "not found"})
+    respx.head(url__regex=r"http://ollama\.test/api/blobs/.*").respond(200)
+    respx.post("http://ollama.test/api/create").respond(200, content=b'{"status":"success"}\n')
+
+    from ollama_mirror.service import MirrorService
+
+    service = MirrorService(target_settings)
+    result = await service.import_to_ollama([ref], source_mirror=settings.mirror_dir)
+    assert result == [{"status": "created", "model": "qwen3:4b"}]
+    assert source.verify()[0].ok
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_backup_output_must_be_outside_mirror(settings: Settings) -> None:
+    source, _ = await _seed_source(settings)
+    with pytest.raises(MirrorError, match="outside"):
+        source.backup(settings.mirror_dir / "backup.tar")
+
+
+def test_copy_from_requires_mirror_directory(settings: Settings, tmp_path: Path) -> None:
+    with pytest.raises(MirrorError, match="not an ollama-mirror"):
+        MirrorStore(settings).copy_from(tmp_path)

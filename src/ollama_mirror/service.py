@@ -7,11 +7,12 @@ business logic here prevents the three front-ends from drifting apart.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from .catalog import OllamaCatalog
 from .config import Settings
-from .mirror import MirrorStore
+from .mirror import MirrorError, MirrorStore
 from .models import (
     CatalogModel,
     LocalModel,
@@ -20,6 +21,7 @@ from .models import (
     ModelQuery,
     ModelTag,
     ProgressEvent,
+    TransferResult,
     VerificationResult,
 )
 from .ollama import OllamaClient, OllamaError
@@ -106,11 +108,19 @@ class MirrorService:
         refs: list[ModelRef],
         progress: ProgressCallback | None = None,
         force: bool = False,
+        source_mirror: Path | None = None,
     ) -> list[dict[str, Any]]:
+        store = self.store
+        if source_mirror is not None:
+            source_dir = source_mirror.expanduser().resolve()
+            if not (source_dir / "mirror-index.json").is_file():
+                raise MirrorError(f"{source_dir} is not an ollama-mirror directory")
+            source_settings = self.settings.model_copy(update={"mirror_dir": source_dir})
+            store = MirrorStore(source_settings)
         results: list[dict[str, Any]] = []
         async with OllamaClient(self.settings) as client:
             for ref in refs:
-                results.append(await self.store.import_model(ref, client, progress=progress, force=force))
+                results.append(await store.import_model(ref, client, progress=progress, force=force))
         return results
 
     async def verify_mirror(
@@ -127,6 +137,40 @@ class MirrorService:
                 )
             return results
         return await asyncio.to_thread(self.store.verify, None, full, progress)
+
+    async def backup_mirror(
+        self,
+        output: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        verify: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> Path:
+        return await asyncio.to_thread(
+            self.store.backup, output, refs, force, verify, progress
+        )
+
+    async def restore_mirror(
+        self,
+        archive: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> list[TransferResult]:
+        return await asyncio.to_thread(
+            self.store.restore, archive, refs, force, progress
+        )
+
+    async def copy_from_mirror(
+        self,
+        source_dir: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> list[TransferResult]:
+        return await asyncio.to_thread(
+            self.store.copy_from, source_dir, refs, force, progress
+        )
 
     async def remove_from_mirror(self, refs: list[ModelRef], gc: bool = True) -> list[str]:
         removed: list[str] = []

@@ -16,6 +16,9 @@ configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
   SHA-256 verification.
 - Restore models into any reachable Ollama daemon without internet access and
   without write access to the daemon's model directory.
+- Back up models to portable archives, restore them on another machine, or
+  copy/load them directly from another mirror directory (for example a USB
+  disk or network share).
 - Interactive Textual TUI, scriptable CLI, and a FastAPI service with
   background jobs/WebSocket progress for future MCP integration.
 
@@ -105,11 +108,109 @@ docker run --rm --network host \
   ollama-mirror:local serve
 ```
 
+To write a backup outside the mirror directory from a container, mount an
+additional host path:
+
+```bash
+docker compose --profile cli run --rm -v /mnt/usb:/backup \
+  cli mirror backup -o /backup/ollama-mirror.tar
+
+docker compose --profile cli run --rm -v /mnt/usb:/backup \
+  cli mirror restore /backup/ollama-mirror.tar --into-ollama
+```
+
 On Docker Desktop, replace host networking with
 `--add-host=host.docker.internal:host-gateway`, set
 `OLLAMA_MIRROR_OLLAMA_HOST=http://host.docker.internal:11434`, and publish the
 API with `-p 127.0.0.1:8765:8765` (the Ollama daemon must also listen on an
 address reachable from the container).
+
+## Backup, sharing and restore
+
+There are three related but distinct operations:
+
+| Command | Purpose |
+|---------|---------|
+| `mirror backup` / `mirror restore` | Write a portable archive, then import it into another mirror. |
+| `mirror copy --from DIR` | Copy models from another mirror directory into your local mirror. |
+| `mirror import` | Load a model from a mirror into the Ollama daemon. |
+
+### Backup a mirror or selected models
+
+```bash
+# Back up the whole mirror (the default output name includes a timestamp)
+ollama-mirror mirror backup
+
+# Back up selected models to a specific archive
+ollama-mirror mirror backup qwen3:4b llama3.2:3b -o open-models.tar
+
+# Hash all blobs before writing the archive (slower, but validates the backup)
+ollama-mirror mirror backup --verify -o /mnt/usb/ollama-mirror.tar
+```
+
+Archives contain `backup.json`, an index, manifests and the required blobs.
+They do not contain the catalog cache, locks or partial downloads. Write the
+archive outside the mirror directory. Plain `.tar` is recommended because
+model blobs are already compressed; `.tar.gz` is supported but usually slower
+and barely smaller.
+
+Copy the archive to another machine with `scp`, USB, a network share or any
+other file-transfer mechanism. The archive is self-contained and does not
+need internet access to restore.
+
+### Restore on another machine
+
+```bash
+# Restore into the local mirror (no internet or Ollama daemon required)
+ollama-mirror mirror restore /mnt/usb/open-models.tar
+
+# Restore only selected tags from the archive
+ollama-mirror mirror restore /mnt/usb/open-models.tar qwen3:4b
+
+# Restore and immediately load the models into the running Ollama daemon
+ollama-mirror mirror restore /mnt/usb/open-models.tar --into-ollama
+
+# Or restore first and load later (also works offline)
+ollama-mirror mirror import qwen3:4b
+```
+
+Restore validates archive paths and every manifest/blob SHA-256 before
+committing the index. Existing identical tags are skipped; a tag with
+*different* content is not replaced unless `--force` is supplied. Archives
+are not extracted wholesale, so unexpected files, symlinks and path traversal
+entries are rejected.
+
+### Load a model shared from another mirror
+
+If another person or machine shares an `ollama-mirror` directory (for example
+`/mnt/shared/ollama_mirror`), you have two options.
+
+Copy it into your own mirror first:
+
+```bash
+ollama-mirror mirror copy --from /mnt/shared/ollama_mirror qwen3:4b
+ollama-mirror mirror import qwen3:4b
+```
+
+Or load it directly into Ollama without copying it into your local mirror:
+
+```bash
+ollama-mirror mirror import qwen3:4b --from /mnt/shared/ollama_mirror
+```
+
+Both commands work offline. `copy` is useful when you want to keep a local
+copy; `import --from` is useful for a one-off restore from a shared disk.
+Omitting the model names copies the entire source mirror.
+
+### Disaster recovery checklist
+
+1. Keep at least one backup archive (or a second mirror) on separate media.
+2. Periodically run `ollama-mirror mirror verify` on the backup mirror.
+3. On a fresh machine, install this tool and run
+   `ollama-mirror mirror restore /path/to/archive.tar --into-ollama` (or
+   `mirror restore` followed by `mirror import <model>`).
+4. Refresh the catalog only when you need to discover new models; restoring
+   and running mirrored models does not require internet access.
 
 ## TUI
 

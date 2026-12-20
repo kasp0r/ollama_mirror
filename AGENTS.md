@@ -45,6 +45,10 @@ compose.yaml         API/TUI/CLI services with host networking
 - **Offline import:** read mirrored manifest -> upload missing blobs to the
   daemon (`POST /api/blobs/<digest>`) -> create model (`POST /api/create`).
   This deliberately does **not** write to the daemon's model directory.
+- **Backup/sharing:** `mirror backup` writes a tar archive containing an index,
+  manifests and blobs. `mirror restore` validates and merges it into a mirror;
+  `mirror copy --from` copies from another mirror directory. `mirror import
+  --from` reads a shared mirror directly without copying it locally.
 - **Catalog:** scrape `ollama.com/library` and `/library/<model>/tags`, cache
   under `<mirror_dir>/cache`, and filter through `OllamaCatalog.filter_models`.
 
@@ -93,6 +97,9 @@ docker compose --profile cli run --rm cli mirror list
   works when the daemon runs as another user or on another machine.
 - **No destructive surprises.** `remove` must only delete blobs unreferenced by
   another mirrored tag (`garbage_collect`). The CLI asks for confirmation.
+- **Backup archives are untrusted input.** Restore must validate tar member
+  paths/types, reject unexpected files, and verify every manifest/blob digest.
+  Never extract an archive wholesale into the mirror directory.
 - **Offline first.** Anything that can work from the mirror (import, verify,
   list) must not require internet access.
 - **No network in unit tests.** Use `respx` and the HTML fixtures in

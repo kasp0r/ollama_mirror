@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import Coroutine
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, TypeVar
 
 import typer
@@ -16,7 +17,7 @@ from rich.table import Table
 from . import __version__
 from .catalog import OllamaCatalog
 from .config import Settings, get_settings
-from .models import ModelQuery, ProgressEvent, utcnow
+from .models import ModelQuery, ProgressEvent, TransferResult, utcnow
 from .service import MirrorService, parse_refs
 
 app = typer.Typer(
@@ -241,8 +242,16 @@ def mirror_list() -> None:
 def mirror_import(
     models: list[str] = typer.Argument(..., help="Mirrored model references to load into Ollama."),
     force: bool = typer.Option(False, "--force", help="Recreate the model even if installed."),
+    from_mirror: Path | None = typer.Option(
+        None,
+        "--from",
+        help="Read directly from another mirror directory instead of the local mirror.",
+        exists=True,
+        file_okay=False,
+        resolve_path=True,
+    ),
 ) -> None:
-    """Restore models from the mirror into the running Ollama daemon (offline)."""
+    """Restore models from a mirror into the running Ollama daemon (offline)."""
     settings = _settings()
     refs = parse_refs(models, settings)
 
@@ -250,12 +259,121 @@ def mirror_import(
         service = MirrorService(settings)
         with _new_progress() as progress:
             return await service.import_to_ollama(
-                refs, progress=_progress_callback(progress), force=force
+                refs,
+                progress=_progress_callback(progress),
+                force=force,
+                source_mirror=from_mirror,
             )
 
     result = _run(run())
     for item in result:
         console.print(f"[green]{item['status']}:[/] {item['model']}")
+
+
+@mirror_app.command("backup")
+def mirror_backup(
+    models: list[str] | None = typer.Argument(
+        None, help="Model references to back up (default: the whole mirror)."
+    ),
+    output: Path | None = typer.Option(
+        None, "--output", "-o", help="Archive path (.tar or .tar.gz)."
+    ),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing archive."),
+    verify: bool = typer.Option(False, "--verify", help="Hash all blobs before writing the archive."),
+) -> None:
+    """Back up selected models (or the whole mirror) to a portable archive."""
+    settings = _settings()
+    refs = parse_refs(models, settings) if models else None
+    if output is None:
+        output = Path(f"ollama-mirror-backup-{utcnow():%Y%m%d-%H%M%S}.tar")
+
+    async def run() -> Path:
+        service = MirrorService(settings)
+        with _new_progress() as progress:
+            return await service.backup_mirror(
+                output, refs, force=force, verify=verify, progress=_progress_callback(progress)
+            )
+
+    result = _run(run())
+    console.print(f"[green]Backup written:[/] {result}")
+
+
+@mirror_app.command("restore")
+def mirror_restore(
+    archive: Path = typer.Argument(
+        ..., help="Backup archive created by 'mirror backup'.", exists=True, dir_okay=False
+    ),
+    models: list[str] | None = typer.Argument(
+        None, help="Model references to restore (default: everything in the archive)."
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace conflicting model tags."),
+    into_ollama: bool = typer.Option(
+        False,
+        "--into-ollama",
+        help="After restoring into the mirror, load the models into the Ollama daemon.",
+    ),
+) -> None:
+    """Restore models from a backup archive into the local mirror.
+
+    This does not require internet access. Use --into-ollama to also load the
+    restored models into a running Ollama daemon.
+    """
+    settings = _settings()
+    refs = parse_refs(models, settings) if models else None
+
+    async def run() -> tuple[list[TransferResult], list[dict[str, Any]]]:
+        service = MirrorService(settings)
+        with _new_progress() as progress:
+            results = await service.restore_mirror(
+                archive, refs, force=force, progress=_progress_callback(progress)
+            )
+            loaded: list[dict[str, Any]] = []
+            if into_ollama and results:
+                load_refs = parse_refs(
+                    [item.reference or item.model for item in results], settings
+                )
+                loaded = await service.import_to_ollama(
+                    load_refs, progress=_progress_callback(progress), force=force
+                )
+            return results, loaded
+
+    results, loaded = _run(run())
+    for item in results:
+        console.print(f"[green]{item.status}:[/] {item.model}")
+    for loaded_item in loaded:
+        console.print(f"[green]ollama {loaded_item['status']}:[/] {loaded_item['model']}")
+
+
+@mirror_app.command("copy")
+def mirror_copy(
+    source: Path = typer.Option(
+        ...,
+        "--from",
+        "-f",
+        help="Path to another ollama-mirror directory (for example a mounted share).",
+        exists=True,
+        file_okay=False,
+        resolve_path=True,
+    ),
+    models: list[str] | None = typer.Argument(
+        None, help="Model references to copy (default: everything in the source mirror)."
+    ),
+    force: bool = typer.Option(False, "--force", help="Replace conflicting model tags."),
+) -> None:
+    """Copy models from another mirror directory into this mirror."""
+    settings = _settings()
+    refs = parse_refs(models, settings) if models else None
+
+    async def run() -> list[TransferResult]:
+        service = MirrorService(settings)
+        with _new_progress() as progress:
+            return await service.copy_from_mirror(
+                source, refs, force=force, progress=_progress_callback(progress)
+            )
+
+    results = _run(run())
+    for item in results:
+        console.print(f"[green]{item.status}:[/] {item.model}")
 
 
 @mirror_app.command("verify")

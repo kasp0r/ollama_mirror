@@ -43,7 +43,10 @@ all pass on a clean checkout; CI is green.
 - [ ] Add global bandwidth limiting (`--limit-rate`) and per-host concurrency.
 - [ ] Support authenticated/private registries (token/basic auth, custom CA).
 - [ ] Support registry mirrors/proxies and `registry_url` per model reference.
-- [ ] Add `mirror export`/`mirror import-archive` for portable tar archives.
+- [x] Add `mirror backup`/`mirror restore` for portable tar archives.
+- [x] Add `mirror copy --from` to copy from another mirror directory.
+- [x] Add `mirror import --from` to load directly from a shared mirror.
+- [ ] Add `mirror export`/`mirror import-archive` aliases if users expect them.
 - [ ] Add `mirror prune` for stale `.part` files and unreferenced blobs.
 - [ ] Consider hardlink/reflink support when seeding a daemon model directory.
 - [ ] Add structured logging and optional JSON logs.
@@ -127,6 +130,8 @@ model using only the TUI, including clear error messages when offline.
 - [ ] Add rate limiting and structured access logs.
 - [ ] Add pagination to catalog/mirror list responses.
 - [ ] Add `ETag`/cache headers for catalog responses.
+- [ ] Add authenticated streaming backup/restore endpoints with size limits
+      (the CLI intentionally keeps filesystem paths local to the caller).
 - [ ] Add an async task queue option for multi-process deployments.
 - [ ] Write API integration tests (TestClient + mocked registry/daemon).
 - [ ] Document API versioning policy (`/api/v1`).
@@ -175,7 +180,8 @@ model, check progress, and import it offline.
 
 - Scheduled sync policies (e.g. "keep latest 3 tags of these 20 models").
 - Model recommendation based on available RAM/VRAM/disk and task.
-- Mirror-to-mirror sync over SSH/rsync/S3.
+- Mirror-to-mirror sync over SSH/rsync/S3, including incremental backup
+  archives that reference blobs already present at the destination.
 - Deduplication across registries and local Ollama daemon stores.
 - Web UI served by the API.
 - Signature/provenance verification for models.

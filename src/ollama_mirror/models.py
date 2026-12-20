@@ -129,6 +129,24 @@ class MirrorStats(BaseModel):
     mirror_dir: str = ""
 
 
+class BackupMetadata(BaseModel):
+    """Metadata stored at the root of a portable mirror backup archive."""
+
+    format_version: int = 1
+    created_at: datetime = Field(default_factory=utcnow)
+    tool_version: str = ""
+    models: list[str] = Field(default_factory=list)
+
+
+class TransferResult(BaseModel):
+    """Outcome of restoring/copying one model tag."""
+
+    key: str
+    model: str
+    reference: str = ""
+    status: Literal["copied", "restored", "replaced", "skipped"]
+
+
 class VerificationResult(BaseModel):
     key: str
     ok: bool
@@ -189,7 +207,17 @@ class ProgressEvent(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    kind: Literal["download", "upload", "verify", "pull", "create", "status"] = "status"
+    kind: Literal[
+        "download",
+        "upload",
+        "verify",
+        "pull",
+        "create",
+        "backup",
+        "restore",
+        "copy",
+        "status",
+    ] = "status"
     model: str | None = None
     digest: str | None = None
     completed: int = 0

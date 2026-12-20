@@ -18,22 +18,28 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import hashlib
+import io
 import json
 import os
 import shutil
+import tarfile
 import time
+import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import IO, Any
 
+from . import __version__
 from .config import Settings
 from .models import (
+    BackupMetadata,
     MirrorBlob,
     MirrorIndex,
     MirrorModel,
     MirrorStats,
     ProgressEvent,
+    TransferResult,
     VerificationResult,
     utcnow,
 )
@@ -71,7 +77,7 @@ class MirrorStore:
     def _write_index(self, index: MirrorIndex) -> None:
         path = self.settings.index_file
         path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temporary = _temporary_path(path)
         temporary.write_text(index.model_dump_json(indent=2), encoding="utf-8")
         os.replace(temporary, path)
 
@@ -131,7 +137,7 @@ class MirrorStore:
 
         manifest_path = ref.manifest_path(self.settings.manifests_dir)
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = manifest_path.with_name(f".{manifest_path.name}.{os.getpid()}.tmp")
+        temporary = _temporary_path(manifest_path)
         temporary.write_bytes(manifest.raw)
         os.replace(temporary, manifest_path)
 
@@ -253,31 +259,8 @@ class MirrorStore:
 
         results: list[VerificationResult] = []
         for entry in entries:
-            manifest_path = self._entry_manifest_path(entry)
-            manifest_ok = manifest_path.is_file()
-            missing: list[str] = []
-            corrupt: list[str] = []
-            for blob in entry.blobs:
-                path = self.settings.blobs_dir / blob_filename(blob.digest)
-                if not path.is_file():
-                    missing.append(blob.digest)
-                    continue
-                if blob.size and path.stat().st_size != blob.size:
-                    corrupt.append(blob.digest)
-                    continue
-                if full:
-                    actual = "sha256:" + _sha256_file(path)
-                    if actual != blob.digest:
-                        corrupt.append(blob.digest)
-            results.append(
-                VerificationResult(
-                    key=entry.key,
-                    ok=manifest_ok and not missing and not corrupt,
-                    manifest_ok=manifest_ok,
-                    missing_blobs=missing,
-                    corrupt_blobs=corrupt,
-                )
-            )
+            result = self._verify_entry(entry, full=full)
+            results.append(result)
             emit(
                 progress,
                 ProgressEvent(
@@ -285,7 +268,7 @@ class MirrorStore:
                     model=entry.display_name,
                     completed=1,
                     total=1,
-                    message="verified" if manifest_ok and not missing and not corrupt else "verification failed",
+                    message="verified" if result.ok else "verification failed",
                 ),
             )
         return results
@@ -308,6 +291,434 @@ class MirrorStore:
             free_bytes=usage.free if usage else None,
             total_disk_bytes=usage.total if usage else None,
             mirror_dir=str(self.settings.mirror_dir),
+        )
+
+    # --------------------------------------------------------- backup/sharing
+    def backup(
+        self,
+        output: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        verify: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> Path:
+        """Write a portable, verified backup archive of selected models.
+
+        The archive contains an index, manifests and content-addressed blobs.
+        It does not contain catalog caches, locks or partial downloads.
+        """
+        self.settings.ensure_directories()
+        output = output.expanduser()
+        if output.exists() and not force:
+            raise MirrorError(f"Backup file {output} already exists (use force to overwrite)")
+        if output.is_dir():
+            raise MirrorError(f"Backup output {output} is a directory")
+        if _path_within(output, self.settings.mirror_dir):
+            raise MirrorError("Backup output must be outside the mirror directory")
+
+        index = self._read_index()
+        entries = self._select_entries(index, refs)
+        if verify:
+            for entry in entries:
+                result = self._verify_entry(entry, full=True)
+                if not result.ok:
+                    raise MirrorError(f"Cannot back up {entry.display_name}: verification failed")
+
+        metadata = BackupMetadata(
+            tool_version=__version__,
+            models=[entry.key for entry in entries],
+        )
+        subset = MirrorIndex(models={entry.key: entry for entry in entries})
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _temporary_path(output)
+        mode: Any = "w:gz" if output.suffix in {".gz", ".tgz"} else "w"
+        try:
+            with tarfile.open(temporary, mode) as archive:
+                _tar_add_bytes(archive, "backup.json", metadata.model_dump_json(indent=2).encode())
+                _tar_add_bytes(archive, "index.json", subset.model_dump_json(indent=2).encode())
+                seen_blobs: set[str] = set()
+                for entry in entries:
+                    manifest_path = self._entry_manifest_path(entry)
+                    if not manifest_path.is_file():
+                        raise MirrorError(f"Manifest for {entry.display_name} is missing")
+                    archive.add(manifest_path, arcname=entry.manifest_path, recursive=False)
+                    for blob in entry.blobs:
+                        if blob.digest in seen_blobs:
+                            continue
+                        seen_blobs.add(blob.digest)
+                        path = self.settings.blobs_dir / blob_filename(blob.digest)
+                        if not path.is_file():
+                            raise MirrorError(
+                                f"Blob {blob.digest} for {entry.display_name} is missing"
+                            )
+                        archive.add(
+                            path,
+                            arcname=f"blobs/{blob_filename(blob.digest)}",
+                            recursive=False,
+                        )
+                        emit(
+                            progress,
+                            ProgressEvent(
+                                kind="backup",
+                                model=entry.display_name,
+                                digest=blob.digest,
+                                completed=blob.size,
+                                total=blob.size,
+                                message=f"backed up {entry.display_name}",
+                            ),
+                        )
+            os.replace(temporary, output)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+        return output
+
+    def restore(
+        self,
+        archive_path: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> list[TransferResult]:
+        """Restore models from a portable backup archive into this mirror."""
+        self.settings.ensure_directories()
+        archive_path = archive_path.expanduser()
+        if not archive_path.is_file():
+            raise MirrorError(f"Backup archive {archive_path} does not exist")
+
+        with tarfile.open(archive_path, "r:*") as archive:
+            members = self._validate_backup_archive(archive)
+            metadata = BackupMetadata.model_validate_json(
+                _read_tar_member(archive, members, "backup.json")
+            )
+            if metadata.format_version > 1:
+                raise MirrorError(
+                    f"Backup format {metadata.format_version} is newer than supported version 1"
+                )
+            archived_index = MirrorIndex.model_validate_json(
+                _read_tar_member(archive, members, "index.json")
+            )
+            self._validate_archive_contents(members, archived_index)
+            entries = self._select_entries(archived_index, refs)
+            for entry in entries:
+                self._validate_entry(entry, members)
+
+            local_index = self._read_index()
+            results: list[TransferResult] = []
+            to_commit: dict[str, MirrorModel] = {}
+            for entry in entries:
+                existing = local_index.models.get(entry.key)
+                if (
+                    existing is not None
+                    and existing.manifest_digest == entry.manifest_digest
+                    and self._entry_complete(existing, full=True)
+                    and not force
+                ):
+                    results.append(
+                        TransferResult(
+                            key=entry.key,
+                            model=entry.display_name,
+                            reference=_entry_reference(entry),
+                            status="skipped",
+                        )
+                    )
+                    continue
+                if existing is not None and not force:
+                    raise MirrorError(
+                        f"{entry.display_name} already exists with different content "
+                        "(use force to replace it)"
+                    )
+                self._restore_entry(archive, members, entry, progress)
+                to_commit[entry.key] = entry
+                results.append(
+                    TransferResult(
+                        key=entry.key,
+                        model=entry.display_name,
+                        reference=_entry_reference(entry),
+                        status="replaced" if existing is not None else "restored",
+                    )
+                )
+
+        if to_commit:
+            with self._locked():
+                index = self._read_index()
+                index.models.update(to_commit)
+                self._write_index(index)
+        return results
+
+    def copy_from(
+        self,
+        source_dir: Path,
+        refs: list[ModelRef] | None = None,
+        force: bool = False,
+        progress: ProgressCallback | None = None,
+    ) -> list[TransferResult]:
+        """Copy models from another mirror directory into this mirror."""
+        self.settings.ensure_directories()
+        source_dir = source_dir.expanduser().resolve()
+        if source_dir == self.settings.mirror_dir.resolve():
+            raise MirrorError("Source and destination mirrors are the same directory")
+        if not (source_dir / "mirror-index.json").is_file():
+            raise MirrorError(f"{source_dir} is not an ollama-mirror directory")
+        source_settings = self.settings.model_copy(update={"mirror_dir": source_dir})
+        source = MirrorStore(source_settings)
+        source_index = source._read_index()
+        entries = source._select_entries(source_index, refs)
+
+        local_index = self._read_index()
+        results: list[TransferResult] = []
+        to_commit: dict[str, MirrorModel] = {}
+        for entry in entries:
+            existing = local_index.models.get(entry.key)
+            if (
+                existing is not None
+                and existing.manifest_digest == entry.manifest_digest
+                and self._entry_complete(existing, full=True)
+                and not force
+            ):
+                results.append(
+                    TransferResult(
+                        key=entry.key,
+                        model=entry.display_name,
+                        reference=_entry_reference(entry),
+                        status="skipped",
+                    )
+                )
+                continue
+            if existing is not None and not force:
+                raise MirrorError(
+                    f"{entry.display_name} already exists with different content "
+                    "(use force to replace it)"
+                )
+            source_manifest = source._entry_manifest_path(entry)
+            if not source_manifest.is_file():
+                raise MirrorError(f"Manifest for {entry.display_name} is missing in {source_dir}")
+            source_blobs = {
+                blob.digest: source.settings.blobs_dir / blob_filename(blob.digest)
+                for blob in entry.blobs
+            }
+            for digest, source_blob in source_blobs.items():
+                if not source_blob.is_file():
+                    raise MirrorError(f"Blob {digest} is missing in {source_dir}")
+            self._write_manifest(entry, source_manifest.read_bytes())
+            for blob in entry.blobs:
+                with source_blobs[blob.digest].open("rb") as handle:
+                    self._copy_verified_stream(
+                        handle,
+                        self.settings.blobs_dir / blob_filename(blob.digest),
+                        blob.digest,
+                        blob.size,
+                        entry.display_name,
+                        "copy",
+                        progress,
+                    )
+            to_commit[entry.key] = entry
+            results.append(
+                TransferResult(
+                    key=entry.key,
+                    model=entry.display_name,
+                    reference=_entry_reference(entry),
+                    status="replaced" if existing is not None else "copied",
+                )
+            )
+
+        if to_commit:
+            with self._locked():
+                index = self._read_index()
+                index.models.update(to_commit)
+                self._write_index(index)
+        return results
+
+    def _select_entries(
+        self, index: MirrorIndex, refs: list[ModelRef] | None
+    ) -> list[MirrorModel]:
+        if not refs:
+            return sorted(index.models.values(), key=lambda item: item.display_name)
+        entries: list[MirrorModel] = []
+        seen: set[str] = set()
+        for ref in refs:
+            entry = index.models.get(ref.key)
+            if entry is None:
+                raise MirrorError(f"{ref.display_name} is not in the mirror")
+            if entry.key not in seen:
+                entries.append(entry)
+                seen.add(entry.key)
+        return entries
+
+    def _entry_complete(self, entry: MirrorModel, full: bool = False) -> bool:
+        manifest_path = self._entry_manifest_path(entry)
+        if not manifest_path.is_file():
+            return False
+        if full and "sha256:" + _sha256_file(manifest_path) != entry.manifest_digest:
+            return False
+        for blob in entry.blobs:
+            path = self.settings.blobs_dir / blob_filename(blob.digest)
+            if not path.is_file():
+                return False
+            if blob.size and path.stat().st_size != blob.size:
+                return False
+            if full and "sha256:" + _sha256_file(path) != blob.digest:
+                return False
+        return True
+
+    def _validate_entry(self, entry: MirrorModel, members: dict[str, tarfile.TarInfo]) -> None:
+        self._entry_manifest_path(entry)  # validate the path before using it
+        if entry.manifest_path not in members:
+            raise MirrorError(f"Archive is missing manifest {entry.manifest_path}")
+        for blob in entry.blobs:
+            name = f"blobs/{blob_filename(blob.digest)}"
+            if name not in members:
+                raise MirrorError(f"Archive is missing blob {blob.digest}")
+
+    def _validate_backup_archive(
+        self, archive: tarfile.TarFile
+    ) -> dict[str, tarfile.TarInfo]:
+        members: dict[str, tarfile.TarInfo] = {}
+        for member in archive.getmembers():
+            name = member.name
+            if name in {"", "."}:
+                continue
+            path = PurePosixPath(name)
+            if path.is_absolute() or ".." in path.parts or "\\" in name:
+                raise MirrorError(f"Unsafe path in backup archive: {name!r}")
+            if path.parts[0] not in {"backup.json", "index.json", "manifests", "blobs"}:
+                raise MirrorError(f"Unexpected file in backup archive: {name!r}")
+            if not (member.isfile() or member.isdir()):
+                raise MirrorError(f"Unsupported archive member type: {name!r}")
+            if name in members:
+                raise MirrorError(f"Duplicate file in backup archive: {name!r}")
+            members[name] = member
+        for required in ("backup.json", "index.json"):
+            if required not in members:
+                raise MirrorError(f"Backup archive is missing {required}")
+        return members
+
+    def _validate_archive_contents(
+        self, members: dict[str, tarfile.TarInfo], index: MirrorIndex
+    ) -> None:
+        expected = {"backup.json", "index.json"}
+        for entry in index.models.values():
+            expected.add(entry.manifest_path)
+            for blob in entry.blobs:
+                expected.add(f"blobs/{blob_filename(blob.digest)}")
+        for name, member in members.items():
+            if member.isdir():
+                continue
+            if name not in expected:
+                raise MirrorError(f"Unexpected file in backup archive: {name!r}")
+
+    def _restore_entry(
+        self,
+        archive: tarfile.TarFile,
+        members: dict[str, tarfile.TarInfo],
+        entry: MirrorModel,
+        progress: ProgressCallback | None,
+    ) -> None:
+        manifest_data = _read_tar_member(archive, members, entry.manifest_path)
+        self._write_manifest(entry, manifest_data)
+        for blob in entry.blobs:
+            name = f"blobs/{blob_filename(blob.digest)}"
+            source = archive.extractfile(members[name])
+            if source is None:
+                raise MirrorError(f"Cannot read {name} from archive")
+            with source:
+                self._copy_verified_stream(
+                    source,
+                    self.settings.blobs_dir / blob_filename(blob.digest),
+                    blob.digest,
+                    blob.size,
+                    entry.display_name,
+                    "restore",
+                    progress,
+                )
+
+    def _write_manifest(self, entry: MirrorModel, data: bytes) -> None:
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        if digest != entry.manifest_digest:
+            raise MirrorError(
+                f"Manifest digest mismatch for {entry.display_name}: expected "
+                f"{entry.manifest_digest}, got {digest}"
+            )
+        path = self._entry_manifest_path(entry)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _temporary_path(path)
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+
+    def _copy_verified_stream(
+        self,
+        source: IO[bytes],
+        destination: Path,
+        digest: str,
+        size: int,
+        model: str,
+        kind: str,
+        progress: ProgressCallback | None,
+    ) -> None:
+        if (
+            destination.exists()
+            and (not size or destination.stat().st_size == size)
+            and "sha256:" + _sha256_file(destination) == digest
+        ):
+            return
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = _temporary_path(destination)
+        hasher = hashlib.sha256()
+        completed = 0
+        try:
+            with temporary.open("wb") as handle:
+                while True:
+                    chunk = source.read(self.settings.download_chunk_size)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+                    hasher.update(chunk)
+                    completed += len(chunk)
+                    emit(
+                        progress,
+                        ProgressEvent(
+                            kind=kind,
+                            model=model,
+                            digest=digest,
+                            completed=completed,
+                            total=size,
+                            message=f"{kind} {model}",
+                        ),
+                    )
+            if size and completed != size:
+                raise MirrorError(
+                    f"Size mismatch for {digest}: expected {size} bytes, got {completed}"
+                )
+            actual = "sha256:" + hasher.hexdigest()
+            if actual != digest:
+                raise MirrorError(f"Checksum mismatch for {digest}: content is {actual}")
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _verify_entry(self, entry: MirrorModel, full: bool = True) -> VerificationResult:
+        manifest_path = self._entry_manifest_path(entry)
+        manifest_ok = manifest_path.is_file()
+        if manifest_ok and full:
+            manifest_ok = "sha256:" + _sha256_file(manifest_path) == entry.manifest_digest
+        missing: list[str] = []
+        corrupt: list[str] = []
+        for blob in entry.blobs:
+            path = self.settings.blobs_dir / blob_filename(blob.digest)
+            if not path.is_file():
+                missing.append(blob.digest)
+                continue
+            if blob.size and path.stat().st_size != blob.size:
+                corrupt.append(blob.digest)
+                continue
+            if full and "sha256:" + _sha256_file(path) != blob.digest:
+                corrupt.append(blob.digest)
+        return VerificationResult(
+            key=entry.key,
+            ok=manifest_ok and not missing and not corrupt,
+            manifest_ok=manifest_ok,
+            missing_blobs=missing,
+            corrupt_blobs=corrupt,
         )
 
     # ------------------------------------------------------------------ import
@@ -443,3 +854,40 @@ def parse_refs(values: Iterable[str], default_host: str = "registry.ollama.ai") 
     from .references import parse_model_ref
 
     return [parse_model_ref(value, default_host=default_host) for value in values]
+
+def _entry_reference(entry: MirrorModel) -> str:
+    return f"{entry.registry}/{entry.namespace}/{entry.name}:{entry.tag}"
+
+
+def _temporary_path(path: Path) -> Path:
+    """Return a unique temporary path next to ``path``."""
+    return path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+
+
+def _tar_add_bytes(archive: tarfile.TarFile, name: str, data: bytes) -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    info.mtime = int(utcnow().timestamp())
+    info.mode = 0o644
+    archive.addfile(info, io.BytesIO(data))
+
+
+def _read_tar_member(
+    archive: tarfile.TarFile, members: dict[str, tarfile.TarInfo], name: str
+) -> bytes:
+    member = members.get(name)
+    if member is None:
+        raise MirrorError(f"Backup archive is missing {name}")
+    handle = archive.extractfile(member)
+    if handle is None:
+        raise MirrorError(f"Cannot read {name} from backup archive")
+    with handle:
+        return handle.read()
+
+
+def _path_within(path: Path, directory: Path) -> bool:
+    try:
+        path.expanduser().resolve().relative_to(directory.resolve())
+        return True
+    except ValueError:
+        return False
