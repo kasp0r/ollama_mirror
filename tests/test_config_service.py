@@ -139,3 +139,15 @@ def test_validate_network_failures_are_warnings() -> None:
     )
     assert result.valid
     assert any(check.warning for check in result.checks)
+
+
+def test_ollama_models_dir_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv(CONFIG_FILE_ENV, str(path))
+    models_dir = tmp_path / "ollama-models"
+    models_dir.mkdir()
+    write_config_data({"ollama_models_dir": str(models_dir)}, path=path)
+    reset_settings_cache()
+    assert Settings().ollama_models_dir == models_dir

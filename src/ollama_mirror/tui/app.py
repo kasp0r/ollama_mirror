@@ -61,6 +61,17 @@ def format_bytes(value: int | None) -> str:
     return f"{value} B"
 
 
+def _format_disk_usage(total: int | None, used: int | None, free: int | None) -> str:
+    if total is None or free is None:
+        return "unavailable"
+    used = used if used is not None else max(0, total - free)
+    percent = (used / total * 100) if total else 0
+    return (
+        f"{format_bytes(used)} used / {format_bytes(total)} "
+        f"({percent:.0f}%) · {format_bytes(free)} available"
+    )
+
+
 class TagScreen(ModalScreen[str | None]):
     """Modal showing the tags of one model family."""
 
@@ -168,8 +179,9 @@ class MirrorApp(App[None]):
             yield Select(SIZE_OPTIONS, value="all", id="size", allow_blank=False)
             yield Select(UPDATED_OPTIONS, value="all", id="updated", allow_blank=False)
         yield DataTable(id="models", cursor_type="row", zebra_stripes=True)
-        with Horizontal(id="storage-row"):
-            yield Static("Storage: …", id="storage")
+        with Vertical(id="storage-row"):
+            yield Static("Mirror disk: …", id="storage")
+            yield Static("Ollama disk: …", id="ollama-storage")
         with Horizontal(id="progress-row"):
             yield Static("Ready", id="status")
             yield ProgressBar(id="progress", total=1, show_eta=False)
@@ -222,17 +234,27 @@ class MirrorApp(App[None]):
             f"{format_bytes(stats.used_by_mirror_bytes)} "
             f"({stats.model_count} models, {stats.blob_count} blobs)"
         )
-        if stats.total_disk_bytes is not None and stats.free_bytes is not None:
-            used = stats.used_disk_bytes or 0
-            percent = (used / stats.total_disk_bytes * 100) if stats.total_disk_bytes else 0
-            text = (
-                f"Disk: {format_bytes(used)} used / {format_bytes(stats.total_disk_bytes)} "
-                f"({percent:.0f}%) · {format_bytes(stats.free_bytes)} available · "
-                f"Mirrored models: {mirrored}"
+        mirror_disk = _format_disk_usage(
+            stats.total_disk_bytes, stats.used_disk_bytes, stats.free_bytes
+        )
+        self.query_one("#storage", Static).update(
+            f"Mirror disk: {mirror_disk} · Mirrored models: {mirrored}"
+        )
+        if stats.ollama_disk_total_bytes is not None and stats.ollama_disk_free_bytes is not None:
+            ollama_disk = _format_disk_usage(
+                stats.ollama_disk_total_bytes,
+                stats.ollama_disk_used_bytes,
+                stats.ollama_disk_free_bytes,
             )
+            location = f" ({stats.ollama_models_dir})" if stats.ollama_models_dir else ""
+            ollama_text = f"Ollama disk{location}: {ollama_disk}"
+        elif stats.ollama_models_dir:
+            ollama_text = f"Ollama disk: unavailable ({stats.ollama_models_dir})"
         else:
-            text = f"Disk: unavailable · Mirrored models: {mirrored}"
-        self.query_one("#storage", Static).update(text)
+            ollama_text = (
+                "Ollama disk: unknown (set ollama_models_dir or OLLAMA_MODELS)"
+            )
+        self.query_one("#ollama-storage", Static).update(ollama_text)
 
     def _apply_filters(self) -> None:
         search = self.query_one("#search", Input).value.strip()

@@ -12,7 +12,9 @@ from ollama_mirror.tui.config import ConfigScreen
 
 
 @pytest.mark.asyncio
-async def test_tui_mounts(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tui_mounts(
+    settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return []
 
@@ -21,13 +23,18 @@ async def test_tui_mounts(settings: Settings, monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(OllamaCatalog, "get_models", fake_models)
     monkeypatch.setattr(MirrorService, "daemon_models", fake_local)
+    settings.ollama_models_dir = tmp_path
     app = MirrorApp(settings)
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
         assert app.query_one("#models", DataTable).row_count == 0
         assert app.title == "Ollama Mirror"
-        assert "Disk:" in str(app.query_one("#storage", Static).render())
-        assert "Mirrored models:" in str(app.query_one("#storage", Static).render())
+        storage = str(app.query_one("#storage", Static).render())
+        ollama_storage = str(app.query_one("#ollama-storage", Static).render())
+        assert "Mirror disk:" in storage
+        assert "Mirrored models:" in storage
+        assert "Ollama disk" in ollama_storage
+        assert str(tmp_path) in ollama_storage
 
 
 @pytest.mark.asyncio

@@ -166,6 +166,7 @@ docker compose --profile cli run --rm cli mirror list
 | Variable | Default |
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `./data/ollama_mirror` |
+| `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |

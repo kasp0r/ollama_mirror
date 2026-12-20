@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     )
 
     mirror_dir: Path = Field(default=DEFAULT_MIRROR_DIR)
+    ollama_models_dir: Path | None = None
     ollama_host: str = Field(default="http://127.0.0.1:11434", min_length=1)
     registry_url: str = Field(default="https://registry.ollama.ai", min_length=1)
     catalog_base_url: str = Field(default="https://ollama.com", min_length=1)
@@ -85,6 +86,15 @@ class Settings(BaseSettings):
     @field_validator("mirror_dir", mode="before")
     @classmethod
     def _expand_mirror_dir(cls, value: object) -> object:
+        if isinstance(value, str):
+            return Path(value).expanduser()
+        return value
+
+    @field_validator("ollama_models_dir", mode="before")
+    @classmethod
+    def _expand_ollama_models_dir(cls, value: object) -> object:
+        if value is None or value == "":
+            return None
         if isinstance(value, str):
             return Path(value).expanduser()
         return value
@@ -177,9 +187,27 @@ class IsolatedSettings(Settings):
         return (init_settings,)
 
 
+def resolve_ollama_models_dir(settings: Settings) -> Path | None:
+    """Best-effort location of the Ollama daemon's model store.
+
+    An explicit ``ollama_models_dir``/``OLLAMA_MODELS`` wins.  Otherwise the
+    standard per-user location is used when it exists.  A remote daemon's
+    filesystem cannot be discovered through the API, so callers should show
+    the disk as unknown rather than guessing.
+    """
+    if settings.ollama_models_dir is not None:
+        return settings.ollama_models_dir.expanduser()
+    env_path = os.environ.get("OLLAMA_MODELS")
+    if env_path:
+        return Path(env_path).expanduser()
+    default = Path.home() / ".ollama" / "models"
+    return default if default.exists() else None
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings()
+
 
 def reset_settings_cache() -> None:
     """Clear the cached settings (useful in tests)."""

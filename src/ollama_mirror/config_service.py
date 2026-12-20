@@ -21,7 +21,7 @@ import shutil
 import tempfile
 import tomllib
 from pathlib import Path
-from typing import Any, get_origin
+from typing import Any, get_args, get_origin
 from urllib.parse import urlparse
 
 import httpx
@@ -52,6 +52,7 @@ class ConfigValidation(BaseModel):
 # Fields shown in the TUI configuration pane and accepted by `config set`.
 EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("mirror_dir", "Mirror directory"),
+    ("ollama_models_dir", "Ollama models directory (optional, for disk usage)"),
     ("ollama_host", "Ollama daemon URL"),
     ("registry_url", "Registry URL"),
     ("catalog_base_url", "Catalog URL"),
@@ -91,6 +92,8 @@ def coerce_value(name: str, value: Any) -> Any:
     annotation = field.annotation
     if annotation is None:
         raise ConfigError(f"Setting {name} has no type information")
+    if value == "" and type(None) in get_args(annotation):
+        return None
     if get_origin(annotation) is list and isinstance(value, str):
         text = value.strip()
         if text.startswith("["):
@@ -147,6 +150,7 @@ def write_config_data(
         raise ConfigError(f"Invalid configuration: {exc}") from exc
 
     data = validated.model_dump(mode="json", include=set(coerced))
+    data = {key: value for key, value in data.items() if value is not None}
     data = {key: data[key] for key in sorted(data)}
 
     try:
@@ -197,6 +201,37 @@ def _check_mirror_dir(path: Path) -> ConfigCheck:
         name="Mirror directory",
         ok=False,
         message=f"{path} cannot be created: {parent} is not writable",
+    )
+
+
+def _check_ollama_models_dir(path: Path | None) -> ConfigCheck:
+    if path is None:
+        return ConfigCheck(
+            name="Ollama models directory",
+            ok=True,
+            message="Not set; the standard ~/.ollama/models is used when present",
+        )
+    if not path.exists():
+        return ConfigCheck(
+            name="Ollama models directory",
+            ok=False,
+            warning=True,
+            message=f"{path} does not exist; Ollama disk usage will be unavailable",
+        )
+    if not path.is_dir():
+        return ConfigCheck(
+            name="Ollama models directory",
+            ok=False,
+            message=f"{path} is not a directory",
+        )
+    if not os.access(path, os.R_OK | os.X_OK):
+        return ConfigCheck(
+            name="Ollama models directory",
+            ok=False,
+            message=f"{path} is not readable",
+        )
+    return ConfigCheck(
+        name="Ollama models directory", ok=True, message=f"{path} is readable"
     )
 
 
@@ -263,6 +298,7 @@ async def validate_settings(
         )
     checks.append(ConfigCheck(name="Schema", ok=True, message="All values have valid types"))
     checks.append(_check_mirror_dir(settings.mirror_dir))
+    checks.append(_check_ollama_models_dir(settings.ollama_models_dir))
     checks.append(_check_url("Registry URL", settings.registry_url))
     checks.append(_check_url("Catalog URL", settings.catalog_base_url))
     checks.append(_check_url("Ollama URL", settings.ollama_host))

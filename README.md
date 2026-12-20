@@ -237,8 +237,10 @@ Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
 selected, `i` import selected into Ollama, `enter` view/mirror tags, `c`
 configuration, `r` refresh, `q` quit. Filters are available for name,
 capability, size and update date. The TUI works from the cache and the mirror
-when offline. A storage line shows filesystem used/available space and the
-space consumed by mirrored models. The configuration pane validates values,
+when offline. Storage lines show used/available space on the mirror disk and
+the Ollama models disk, plus the space consumed by mirrored models. Set
+`ollama_models_dir` (or `OLLAMA_MODELS`) when the Ollama model store is not in
+the standard `~/.ollama/models` location. The configuration pane validates values,
 checks that the mirror directory is writable, and can test connectivity to the
 daemon, registry and catalog.
 
@@ -309,6 +311,7 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | Variable | Default |
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `./data/ollama_mirror` |
+| `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |

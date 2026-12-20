@@ -131,6 +131,11 @@ class MirrorStats(BaseModel):
     # Used space on the filesystem containing the mirror.
     used_disk_bytes: int | None = None
     mirror_dir: str = ""
+    # Optional Ollama model store and its filesystem usage.
+    ollama_models_dir: str | None = None
+    ollama_disk_total_bytes: int | None = None
+    ollama_disk_free_bytes: int | None = None
+    ollama_disk_used_bytes: int | None = None
 
     @property
     def used_by_mirror_bytes(self) -> int:

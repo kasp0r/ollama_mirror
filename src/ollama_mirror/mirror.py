@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from . import __version__
-from .config import Settings, config_file_path
+from .config import Settings, config_file_path, resolve_ollama_models_dir
 from .models import (
     BackupMetadata,
     MirrorBlob,
@@ -287,7 +287,9 @@ class MirrorStore:
             if path.is_file():
                 total += path.stat().st_size
                 blob_count += 1
-        usage = shutil.disk_usage(self.settings.mirror_dir) if self.settings.mirror_dir.exists() else None
+        usage = _disk_usage(self.settings.mirror_dir)
+        ollama_path = resolve_ollama_models_dir(self.settings)
+        ollama_usage = _disk_usage(ollama_path) if ollama_path is not None else None
         return MirrorStats(
             model_count=len(index.models),
             blob_count=blob_count,
@@ -296,6 +298,12 @@ class MirrorStore:
             total_disk_bytes=usage.total if usage else None,
             used_disk_bytes=(usage.total - usage.free) if usage else None,
             mirror_dir=str(self.settings.mirror_dir),
+            ollama_models_dir=str(ollama_path) if ollama_path is not None else None,
+            ollama_disk_total_bytes=ollama_usage.total if ollama_usage else None,
+            ollama_disk_free_bytes=ollama_usage.free if ollama_usage else None,
+            ollama_disk_used_bytes=(
+                ollama_usage.total - ollama_usage.free if ollama_usage else None
+            ),
         )
 
     # --------------------------------------------------------- backup/sharing
@@ -921,6 +929,13 @@ def _read_tar_member(
         raise MirrorError(f"Cannot read {name} from backup archive")
     with handle:
         return handle.read()
+
+
+def _disk_usage(path: Path) -> Any | None:
+    try:
+        return shutil.disk_usage(path)
+    except OSError:
+        return None
 
 
 def _path_within(path: Path, directory: Path) -> bool:
