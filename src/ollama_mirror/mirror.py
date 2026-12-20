@@ -294,6 +294,7 @@ class MirrorStore:
             total_bytes=total,
             free_bytes=usage.free if usage else None,
             total_disk_bytes=usage.total if usage else None,
+            used_disk_bytes=(usage.total - usage.free) if usage else None,
             mirror_dir=str(self.settings.mirror_dir),
         )
 

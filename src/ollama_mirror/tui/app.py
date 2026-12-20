@@ -13,7 +13,15 @@ from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
 
 from ..config import Settings, get_settings, reset_settings_cache
-from ..models import CatalogModel, LocalModel, MirrorModel, ModelQuery, ProgressEvent, utcnow
+from ..models import (
+    CatalogModel,
+    LocalModel,
+    MirrorModel,
+    MirrorStats,
+    ModelQuery,
+    ProgressEvent,
+    utcnow,
+)
 from ..references import ModelRef
 from ..service import MirrorService, parse_refs
 from .config import ConfigScreen
@@ -43,7 +51,7 @@ UPDATED_OPTIONS = [
 
 
 def format_bytes(value: int | None) -> str:
-    if not value:
+    if value is None:
         return "-"
     size = float(value)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -115,6 +123,8 @@ class MirrorApp(App[None]):
     #filters Input { width: 1fr; }
     #filters Select { width: 24; margin-left: 1; }
     #models { height: 1fr; }
+    #storage-row { height: auto; min-height: 1; padding: 0 1; }
+    #storage { width: 1fr; color: $text-muted; }
     #progress-row { height: 3; padding: 0 1; align: left middle; }
     #status { width: 1fr; }
     #progress { width: 40; }
@@ -148,6 +158,7 @@ class MirrorApp(App[None]):
         self.selected: set[str] = set()
         self.current_model: str | None = None
         self.busy = False
+        self.storage_stats: MirrorStats | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -157,6 +168,8 @@ class MirrorApp(App[None]):
             yield Select(SIZE_OPTIONS, value="all", id="size", allow_blank=False)
             yield Select(UPDATED_OPTIONS, value="all", id="updated", allow_blank=False)
         yield DataTable(id="models", cursor_type="row", zebra_stripes=True)
+        with Horizontal(id="storage-row"):
+            yield Static("Storage: …", id="storage")
         with Horizontal(id="progress-row"):
             yield Static("Ready", id="status")
             yield ProgressBar(id="progress", total=1, show_eta=False)
@@ -185,6 +198,8 @@ class MirrorApp(App[None]):
         try:
             self.catalog = await self.service.catalog.get_models()
             self.mirrored = await self.service.mirror_models()
+            self.storage_stats = await self.service.mirror_stats()
+            self._update_storage()
             try:
                 self.local = await self.service.daemon_models()
             except Exception as exc:
@@ -198,6 +213,26 @@ class MirrorApp(App[None]):
             self._set_status("Failed to load catalog")
             self._write_log(f"[red]Catalog error:[/] {exc}")
             self.notify(str(exc), title="Catalog error", severity="error")
+
+    def _update_storage(self) -> None:
+        stats = self.storage_stats
+        if stats is None:
+            return
+        mirrored = (
+            f"{format_bytes(stats.used_by_mirror_bytes)} "
+            f"({stats.model_count} models, {stats.blob_count} blobs)"
+        )
+        if stats.total_disk_bytes is not None and stats.free_bytes is not None:
+            used = stats.used_disk_bytes or 0
+            percent = (used / stats.total_disk_bytes * 100) if stats.total_disk_bytes else 0
+            text = (
+                f"Disk: {format_bytes(used)} used / {format_bytes(stats.total_disk_bytes)} "
+                f"({percent:.0f}%) · {format_bytes(stats.free_bytes)} available · "
+                f"Mirrored models: {mirrored}"
+            )
+        else:
+            text = f"Disk: unavailable · Mirrored models: {mirrored}"
+        self.query_one("#storage", Static).update(text)
 
     def _apply_filters(self) -> None:
         search = self.query_one("#search", Input).value.strip()

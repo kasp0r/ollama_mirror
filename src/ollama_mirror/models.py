@@ -124,10 +124,17 @@ class MirrorIndex(BaseModel):
 class MirrorStats(BaseModel):
     model_count: int = 0
     blob_count: int = 0
+    # Bytes used by unique blobs referenced by mirrored models.
     total_bytes: int = 0
     free_bytes: int | None = None
     total_disk_bytes: int | None = None
+    # Used space on the filesystem containing the mirror.
+    used_disk_bytes: int | None = None
     mirror_dir: str = ""
+
+    @property
+    def used_by_mirror_bytes(self) -> int:
+        return self.total_bytes
 
 
 class BackupMetadata(BaseModel):

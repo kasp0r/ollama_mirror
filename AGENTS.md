@@ -10,7 +10,7 @@ Guidance for AI coding agents and human contributors working on **ollama-mirror*
 ## Project purpose
 
 `ollama-mirror` mirrors the [Ollama open model library](https://ollama.com/library)
-into a user-selected directory (default `/mnt/8tb/backups/ollama_mirror`) and
+into a user-selected directory (default `./data/ollama_mirror`) and
 restores models into a running Ollama daemon when the machine is offline.
 
 It is a Python 3.11+ project with three front-ends over one service layer:
@@ -32,6 +32,7 @@ src/ollama_mirror/
   registry.py        Ollama registry client (manifests + resumable blob downloads)
   ollama.py          Ollama daemon API client (tags, pull, blobs, create)
   mirror.py          Content-addressed mirror store, verification, offline import
+                     (stats include disk used/free and mirror blob usage)
   catalog.py         Ollama library scraper/cache and catalog filtering
   service.py         MirrorService - business logic shared by all front-ends
   jobs.py            In-process background job manager for the API
@@ -164,7 +165,7 @@ docker compose --profile cli run --rm cli mirror list
 
 | Variable | Default |
 |----------|---------|
-| `OLLAMA_MIRROR_MIRROR_DIR` | `/mnt/8tb/backups/ollama_mirror` |
+| `OLLAMA_MIRROR_MIRROR_DIR` | `./data/ollama_mirror` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |

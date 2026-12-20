@@ -21,7 +21,7 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-DEFAULT_MIRROR_DIR = Path("/mnt/8tb/backups/ollama_mirror")
+DEFAULT_MIRROR_DIR = Path("./data/ollama_mirror")
 CONFIG_FILE_ENV = "OLLAMA_MIRROR_CONFIG_FILE"
 
 

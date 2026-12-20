@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from textual.widgets import DataTable, Input
+from textual.widgets import DataTable, Input, Static
 
 from ollama_mirror.catalog import OllamaCatalog
 from ollama_mirror.config import CONFIG_FILE_ENV, Settings
@@ -26,6 +26,8 @@ async def test_tui_mounts(settings: Settings, monkeypatch: pytest.MonkeyPatch) -
         await pilot.pause()
         assert app.query_one("#models", DataTable).row_count == 0
         assert app.title == "Ollama Mirror"
+        assert "Disk:" in str(app.query_one("#storage", Static).render())
+        assert "Mirrored models:" in str(app.query_one("#storage", Static).render())
 
 
 @pytest.mark.asyncio

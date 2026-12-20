@@ -4,7 +4,7 @@
 
 A reliable, offline-first tool for curating a local mirror of Ollama's **open
 model library**. A user can browse/filter the catalog in a TUI, mirror selected
-models to `/mnt/8tb/backups/ollama_mirror`, and later load those models into an
+models to `./data/ollama_mirror`, and later load those models into an
 Ollama daemon without internet access. The same functionality is available via
 CLI and a local API so a future MCP server (or other clients) can reuse it.
 
