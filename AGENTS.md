@@ -2,6 +2,11 @@
 
 Guidance for AI coding agents and human contributors working on **ollama-mirror**.
 
+> This is an independent, unofficial project. It is not an official Ollama
+> repository and is not affiliated with or endorsed by Ollama or any model
+> publisher. The software is provided without warranty; see
+> [DISCLAIMER.md](DISCLAIMER.md) and [LICENSE](LICENSE).
+
 ## Project purpose
 
 `ollama-mirror` mirrors the [Ollama open model library](https://ollama.com/library)
@@ -37,6 +42,7 @@ src/ollama_mirror/
 tests/               pytest suite (network is mocked with respx)
 Dockerfile           Container image (non-root, /data volume)
 compose.yaml         API/TUI/CLI services with host networking
+LICENSE / DISCLAIMER.md / SECURITY.md / CONTRIBUTING.md
 ```
 
 ### Data flow
@@ -143,6 +149,9 @@ docker compose --profile cli run --rm cli mirror list
 ## Security and safety
 
 - Validate model references (`references.py`) before using them in paths/URLs.
+- Never commit secrets, credentials, `.env` files, model blobs or backup
+  archives. `.gitignore` and `.dockerignore` contain protective patterns, but
+  review staged files before committing.
 - Never interpolate unvalidated input into filesystem paths.
 - Do not add telemetry or external calls beyond the configured registry,
   catalog and Ollama daemon.

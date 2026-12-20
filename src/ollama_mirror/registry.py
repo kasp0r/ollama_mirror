@@ -31,7 +31,7 @@ MANIFEST_ACCEPT = ", ".join(
         "application/json",
     ]
 )
-USER_AGENT = "ollama-mirror/0.1 (+https://github.com/ollama/ollama-mirror)"
+USER_AGENT = "ollama-mirror/0.1 (+https://github.com/kasp0r/ollama_mirror)"
 
 
 class RegistryError(RuntimeError):

@@ -37,7 +37,7 @@ x-common: &common
     OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS: ${OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS:-3}
   volumes:
     - type: bind
-      source: ${OLLAMA_MIRROR_HOST_DIR:-/mnt/8tb/backups/ollama_mirror}
+      source: ${OLLAMA_MIRROR_HOST_DIR:-./data/ollama_mirror}
       target: /data
 
 services:

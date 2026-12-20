@@ -1,10 +1,18 @@
 # Ollama Mirror
 
+[![CI](https://github.com/kasp0r/ollama_mirror/actions/workflows/ci.yml/badge.svg)](https://github.com/kasp0r/ollama_mirror/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> **Unofficial project.** This is not an official Ollama repository and is not
+> affiliated with, endorsed by, or maintained by Ollama or any model publisher.
+> Use it at your own risk. See [DISCLAIMER.md](DISCLAIMER.md).
+
 Mirror the [Ollama open model library](https://ollama.com/library) to local
 storage and restore models into an Ollama daemon when you are offline.
 
 The default mirror location is **`/mnt/8tb/backups/ollama_mirror`** and is
-configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
+configurable with `OLLAMA_MIRROR_MIRROR_DIR`. Change it to a location suitable
+for your system.
 
 ## Features
 
@@ -25,7 +33,8 @@ configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
 ## Installation
 
 ```bash
-cd /path/to/ollama_mirror
+git clone https://github.com/kasp0r/ollama_mirror.git
+cd ollama_mirror
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
@@ -85,8 +94,8 @@ docker compose --profile cli run --rm cli mirror list
 docker compose --profile cli run --rm cli mirror import qwen3:4b
 ```
 
-`OLLAMA_MIRROR_HOST_DIR` defaults to `/mnt/8tb/backups/ollama_mirror`. Create
-that directory before starting the container and set
+`OLLAMA_MIRROR_HOST_DIR` defaults to `./data/ollama_mirror`. Create that
+directory before starting the container and set
 `OLLAMA_MIRROR_UID`/`OLLAMA_MIRROR_GID` to its owner (`id -u`, `id -g`) so the
 container can write to it. The API has no authentication; the
 Compose file binds it to localhost. Do not expose it on a public interface
@@ -96,16 +105,16 @@ Without Compose:
 
 ```bash
 docker run --rm --network host \
-  -v /mnt/8tb/backups/ollama_mirror:/data \
+  -v /path/to/ollama_mirror:/data \
   -e OLLAMA_MIRROR_OLLAMA_HOST=http://127.0.0.1:11434 \
   ollama-mirror:local mirror list
 
 docker run --rm -it --network host \
-  -v /mnt/8tb/backups/ollama_mirror:/data \
+  -v /path/to/ollama_mirror:/data \
   ollama-mirror:local tui
 
 docker run --rm --network host \
-  -v /mnt/8tb/backups/ollama_mirror:/data \
+  -v /path/to/ollama_mirror:/data \
   -e OLLAMA_MIRROR_API_HOST=127.0.0.1 \
   ollama-mirror:local serve
 ```
@@ -115,10 +124,10 @@ Without `-o`, a timestamped archive is written to the working directory
 it elsewhere, mount an additional host path:
 
 ```bash
-docker compose --profile cli run --rm -v /mnt/usb:/backup \
+docker compose --profile cli run --rm -v /path/to/backup:/backup \
   cli mirror backup -o /backup/ollama-mirror.tar
 
-docker compose --profile cli run --rm -v /mnt/usb:/backup \
+docker compose --profile cli run --rm -v /path/to/backup:/backup \
   cli mirror restore /backup/ollama-mirror.tar --into-ollama
 ```
 
@@ -271,7 +280,7 @@ and save it; other commands report the error and exit.
 ```bash
 ollama-mirror config path
 ollama-mirror config show
-ollama-mirror config set mirror_dir=/mnt/8tb/backups/ollama_mirror \
+ollama-mirror config set mirror_dir=/path/to/ollama_mirror \
   max_concurrent_downloads=4
 ollama-mirror config set api_cors_origins=https://one.example,https://two.example
 ollama-mirror config unset max_concurrent_downloads
@@ -282,7 +291,7 @@ ollama-mirror config validate --offline  # skip network checks
 Example `config.toml`:
 
 ```toml
-mirror_dir = "/mnt/8tb/backups/ollama_mirror"
+mirror_dir = "/path/to/ollama_mirror"
 ollama_host = "http://127.0.0.1:11434"
 max_concurrent_downloads = 4
 api_host = "127.0.0.1"
@@ -323,6 +332,20 @@ mypy src
 See [AGENTS.md](AGENTS.md) for architecture and contribution conventions and
 [TODO.md](TODO.md) for the development roadmap.
 
+## Disclaimer
+
+This project is independent and is **not an official Ollama repository**. It
+is not affiliated with or endorsed by Ollama or any model publisher. The
+software is provided "as is", without warranty, and the authors and
+contributors take no responsibility for its use. See
+[DISCLAIMER.md](DISCLAIMER.md) for the full notice.
+
 ## License
 
-MIT. Model weights are subject to their respective licenses.
+MIT. See [LICENSE](LICENSE). Model weights are not included and remain subject
+to their respective licenses.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+and [SECURITY.md](SECURITY.md).

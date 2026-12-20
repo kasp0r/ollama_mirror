@@ -21,7 +21,7 @@ Legend: `[x]` done in the initial scaffold, `[ ]` planned.
 - [ ] Add CI (GitHub Actions): lint, type-check, test on Python 3.11/3.12.
 - [ ] Add pre-commit hooks (`ruff`, `ruff-format`, `mypy`).
 - [ ] Add `Makefile`/`justfile` for common tasks.
-- [ ] Decide on license and add `LICENSE` file.
+- [x] Add MIT `LICENSE`, `DISCLAIMER.md`, `SECURITY.md`, and contribution docs.
 - [ ] Publish development container / devcontainer definition.
 
 **Exit criteria:** `pip install -e '.[dev]'`, `pytest`, `ruff check`, `mypy`

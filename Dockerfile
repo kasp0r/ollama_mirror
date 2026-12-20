@@ -7,7 +7,7 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 WORKDIR /build
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN python -m pip install --prefix=/install .
 
@@ -16,7 +16,7 @@ FROM python:3.12-slim-bookworm AS runtime
 
 LABEL org.opencontainers.image.title="Ollama Mirror" \
       org.opencontainers.image.description="Mirror the Ollama open model library and restore models offline" \
-      org.opencontainers.image.source="https://github.com/ollama/ollama-mirror" \
+      org.opencontainers.image.source="https://github.com/kasp0r/ollama_mirror" \
       org.opencontainers.image.licenses="MIT"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
