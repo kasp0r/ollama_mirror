@@ -60,8 +60,14 @@ class OllamaClient:
     def url(self, path: str) -> str:
         return f"{self.settings.ollama_host}{path}"
 
+    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return await self.client.request(method, self.url(path), **kwargs)
+        except httpx.HTTPError as exc:
+            raise OllamaError(f"Ollama {path} request failed: {exc}") from exc
+
     async def version(self) -> str:
-        response = await self.client.get(self.url("/api/version"))
+        response = await self._request("GET", "/api/version")
         if response.status_code != 200:
             raise OllamaError(f"Ollama returned HTTP {response.status_code}", response.status_code)
         return str(response.json().get("version", "unknown"))
@@ -74,7 +80,7 @@ class OllamaClient:
             return False
 
     async def list_models(self) -> list[LocalModel]:
-        response = await self.client.get(self.url("/api/tags"))
+        response = await self._request("GET", "/api/tags")
         if response.status_code != 200:
             raise OllamaError(f"Failed to list models: HTTP {response.status_code}", response.status_code)
         models = []
@@ -83,7 +89,7 @@ class OllamaClient:
         return models
 
     async def show(self, name: str) -> dict[str, Any]:
-        response = await self.client.post(self.url("/api/show"), json={"model": name})
+        response = await self._request("POST", "/api/show", json={"model": name})
         if response.status_code == 404:
             raise OllamaError(f"Model {name} is not installed", 404)
         if response.status_code != 200:
@@ -91,7 +97,7 @@ class OllamaClient:
         return response.json()
 
     async def delete(self, name: str) -> None:
-        response = await self.client.request("DELETE", self.url("/api/delete"), json={"model": name})
+        response = await self._request("DELETE", "/api/delete", json={"model": name})
         if response.status_code not in (200, 204):
             raise OllamaError(f"Failed to delete {name}: HTTP {response.status_code}", response.status_code)
 
@@ -155,10 +161,7 @@ class OllamaClient:
             raise OllamaError(f"Ollama {path} request failed: {exc}") from exc
 
     async def blob_exists(self, digest: str) -> bool:
-        try:
-            response = await self.client.head(self.url(f"/api/blobs/{digest}"))
-        except httpx.HTTPError as exc:
-            raise OllamaError(f"Failed to check blob {digest}: {exc}") from exc
+        response = await self._request("HEAD", f"/api/blobs/{digest}")
         if response.status_code == 200:
             return True
         if response.status_code == 404:

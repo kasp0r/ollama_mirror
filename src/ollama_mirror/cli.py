@@ -26,6 +26,7 @@ from .config_service import (
     write_config_data,
 )
 from .models import ModelQuery, ProgressEvent, TransferResult, utcnow
+from .references import ModelRef
 from .service import MirrorService, parse_refs
 
 app = typer.Typer(
@@ -69,6 +70,14 @@ def _settings() -> Settings:
         raise typer.Exit(1) from exc
     settings.ensure_directories()
     return settings
+
+
+def _parse_refs(values: list[str], settings: Settings) -> list[ModelRef]:
+    try:
+        return parse_refs(values, settings)
+    except ValueError as exc:
+        console.print(f"[red]Invalid model reference:[/] {exc}")
+        raise typer.Exit(2) from exc
 
 
 def _progress_callback(progress: Progress) -> Any:
@@ -290,15 +299,17 @@ def catalog_refresh(
 def catalog_list(
     text: str | None = typer.Option(None, "--query", "-q"),
     capability: list[str] | None = typer.Option(None, "--capability", "-c"),
-    min_size_gb: float | None = typer.Option(None, "--min-size-gb"),
-    max_size_gb: float | None = typer.Option(None, "--max-size-gb"),
-    days: int | None = typer.Option(None, "--days", help="Only models updated in the last N days."),
+    min_size_gb: float | None = typer.Option(None, "--min-size-gb", min=0),
+    max_size_gb: float | None = typer.Option(None, "--max-size-gb", min=0),
+    days: int | None = typer.Option(None, "--days", min=1, help="Only models updated in the last N days."),
     sort_by: str = typer.Option("name", "--sort", help="name, updated, size or pulls"),
     descending: bool = typer.Option(False, "--desc"),
-    limit: int = typer.Option(100, "--limit"),
+    limit: int = typer.Option(100, "--limit", min=1),
 ) -> None:
     """List catalog models with filters."""
     settings = _settings()
+    if sort_by not in {"name", "updated", "size", "pulls"}:
+        raise typer.BadParameter("sort must be name, updated, size or pulls")
     query = ModelQuery(
         text=text,
         capabilities=capability or [],
@@ -339,7 +350,7 @@ def mirror_pull(
 ) -> None:
     """Download models from the Ollama registry into the mirror."""
     settings = _settings()
-    refs = parse_refs(models, settings)
+    refs = _parse_refs(models, settings)
 
     async def run() -> list[str]:
         service = MirrorService(settings)
@@ -387,7 +398,7 @@ def mirror_import(
 ) -> None:
     """Restore models from a mirror into the running Ollama daemon (offline)."""
     settings = _settings()
-    refs = parse_refs(models, settings)
+    refs = _parse_refs(models, settings)
 
     async def run() -> list[dict[str, Any]]:
         service = MirrorService(settings)
@@ -417,7 +428,7 @@ def mirror_backup(
 ) -> None:
     """Back up selected models (or the whole mirror) to a portable archive."""
     settings = _settings()
-    refs = parse_refs(models, settings) if models else None
+    refs = _parse_refs(models, settings) if models else None
     if output is None:
         output = Path(f"ollama-mirror-backup-{utcnow():%Y%m%d-%H%M%S}.tar")
 
@@ -453,7 +464,7 @@ def mirror_restore(
     restored models into a running Ollama daemon.
     """
     settings = _settings()
-    refs = parse_refs(models, settings) if models else None
+    refs = _parse_refs(models, settings) if models else None
 
     async def run() -> tuple[list[TransferResult], list[dict[str, Any]]]:
         service = MirrorService(settings)
@@ -463,7 +474,7 @@ def mirror_restore(
             )
             loaded: list[dict[str, Any]] = []
             if into_ollama and results:
-                load_refs = parse_refs(
+                load_refs = _parse_refs(
                     [item.reference or item.model for item in results], settings
                 )
                 loaded = await service.import_to_ollama(
@@ -496,7 +507,7 @@ def mirror_copy(
 ) -> None:
     """Copy models from another mirror directory into this mirror."""
     settings = _settings()
-    refs = parse_refs(models, settings) if models else None
+    refs = _parse_refs(models, settings) if models else None
 
     async def run() -> list[TransferResult]:
         service = MirrorService(settings)
@@ -517,7 +528,7 @@ def mirror_verify(
 ) -> None:
     """Verify manifests and blobs in the mirror."""
     settings = _settings()
-    refs = parse_refs(models, settings) if models else None
+    refs = _parse_refs(models, settings) if models else None
     results = _run(MirrorService(settings).verify_mirror(refs, full=not quick))
     failed = 0
     for result in results:
@@ -542,7 +553,7 @@ def mirror_remove(
 ) -> None:
     """Remove models from the mirror."""
     settings = _settings()
-    refs = parse_refs(models, settings)
+    refs = _parse_refs(models, settings)
     if not yes:
         names = ", ".join(ref.display_name for ref in refs)
         if not typer.confirm(f"Remove {names} from the mirror?"):

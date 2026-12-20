@@ -51,6 +51,12 @@ async def test_backup_restore_and_copy(settings: Settings, tmp_path: Path) -> No
     # Restoring the same content again is a no-op.
     assert target.restore(archive)[0].status == "skipped"
 
+    # If the same content is damaged locally, restore repairs it without
+    # requiring --force.
+    (target.settings.blobs_dir / blob_filename(digest(MODEL))).unlink()
+    assert target.restore(archive)[0].status == "replaced"
+    assert target.verify()[0].ok
+
     copy_settings = settings.model_copy(update={"mirror_dir": tmp_path / "copy"})
     copy_settings.ensure_directories()
     copied = MirrorStore(copy_settings)
@@ -136,3 +142,18 @@ async def test_backup_output_protects_internal_paths(settings: Settings) -> None
 def test_copy_from_requires_mirror_directory(settings: Settings, tmp_path: Path) -> None:
     with pytest.raises(MirrorError, match="not an ollama-mirror"):
         MirrorStore(settings).copy_from(tmp_path)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_import_detects_corrupt_manifest(settings: Settings) -> None:
+    source, ref = await _seed_source(settings)
+    entry = source.get(ref)
+    assert entry is not None
+    source._entry_manifest_path(entry).write_bytes(b"{}")
+
+    from ollama_mirror.ollama import OllamaClient
+
+    async with OllamaClient(settings) as client:
+        with pytest.raises(MirrorError, match="corrupt"):
+            await source.import_model(ref, client, force=True)

@@ -1,10 +1,20 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from ollama_mirror.catalog import OllamaCatalog, parse_compact_number, parse_relative_date, parse_size_text
+import httpx
+import pytest
+import respx
+
+from ollama_mirror.catalog import (
+    CatalogCache,
+    OllamaCatalog,
+    parse_compact_number,
+    parse_relative_date,
+    parse_size_text,
+)
 from ollama_mirror.config import Settings
-from ollama_mirror.models import ModelQuery, ModelTag
+from ollama_mirror.models import CatalogModel, ModelQuery, ModelTag, utcnow
 
 
 def test_parse_library(settings: Settings, fixtures_dir) -> None:
@@ -57,6 +67,7 @@ def test_filter_models(settings: Settings, fixtures_dir) -> None:
         "qwen3"
     ]
     assert catalog.filter_models(models, ModelQuery(min_size_bytes=20_000_000_000)) == []
+    assert catalog.filter_models(models, ModelQuery(max_size_bytes=0)) == []
     recent = catalog.filter_models(
         models, ModelQuery(updated_after=datetime(2026, 1, 1, tzinfo=UTC))
     )
@@ -71,3 +82,21 @@ def test_size_and_date_helpers() -> None:
     now = datetime(2026, 12, 20, tzinfo=UTC)
     assert parse_relative_date("1 year ago", now) == datetime(2025, 12, 20, tzinfo=UTC)
     assert parse_relative_date("yesterday", now) == datetime(2026, 12, 19, tzinfo=UTC)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_stale_catalog_cache_is_used_offline(settings) -> None:
+    settings.ensure_directories()
+    stale = CatalogModel(name="cached-model", description="from cache")
+    OllamaCatalog(settings).cache_file.write_text(
+        CatalogCache(
+            models=[stale],
+            fetched_at=utcnow() - timedelta(days=30),
+        ).model_dump_json()
+    )
+    respx.get("https://catalog.test/library?sort=popular").mock(
+        side_effect=httpx.ConnectError("offline")
+    )
+    models = await OllamaCatalog(settings).get_models()
+    assert [model.name for model in models] == ["cached-model"]

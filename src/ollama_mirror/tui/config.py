@@ -114,7 +114,9 @@ class ConfigScreen(ModalScreen[bool]):
     def save_config(self) -> None:
         log = self.query_one("#config-log", RichLog)
         try:
-            path = write_config_data(self.collect_values(), path=self.config_path)
+            path = write_config_data(
+                self.collect_values(), path=self.config_path, merge=False
+            )
         except (ConfigError, OSError) as exc:
             log.write(f"[red]Save failed:[/] {exc}")
             return

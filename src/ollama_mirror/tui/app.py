@@ -252,6 +252,9 @@ class MirrorApp(App[None]):
                 ", ".join(local_tags) or "-",
                 key=model.name,
             )
+        visible = {model.name for model in self.view_models}
+        if self.current_model not in visible:
+            self.current_model = self.view_models[0].name if self.view_models else None
         if table.row_count:
             table.move_cursor(row=min(cursor_row, table.row_count - 1))
 
@@ -325,10 +328,17 @@ class MirrorApp(App[None]):
         targets = self._target_models()
         if not targets:
             return
-        refs = parse_refs(
-            [entry.display_name for entry in self.mirrored if entry.name in targets],
-            self.settings,
-        )
+        refs = [
+            ModelRef(
+                host=entry.registry,
+                namespace=entry.namespace,
+                model=entry.name,
+                tag=entry.tag,
+                digest=entry.digest,
+            )
+            for entry in self.mirrored
+            if entry.name in targets
+        ]
         if not refs:
             self.notify("No mirrored tags for the selected model(s)", severity="warning")
             return

@@ -111,13 +111,23 @@ class JobManager:
         queue: asyncio.Queue[JobEvent] = asyncio.Queue()
         self._subscribers.setdefault(job_id, []).append(queue)
         try:
-            yield JobEvent(
+            snapshot = JobEvent(
                 job_id=job.id,
                 status=job.status,
                 progress=job.progress,
                 message=job.message,
             )
+            yield snapshot
+            if snapshot.status in {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled}:
+                return
             if job.status in {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled}:
+                yield JobEvent(
+                    job_id=job.id,
+                    status=job.status,
+                    progress=job.progress,
+                    message=job.message,
+                    data={"error": job.error} if job.error else {},
+                )
                 return
             while True:
                 event = await queue.get()

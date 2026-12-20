@@ -9,7 +9,9 @@ come from the registry manifest when a model is mirrored.
 
 from __future__ import annotations
 
+import os
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
@@ -135,19 +137,34 @@ class OllamaCatalog:
         return self.settings.cache_dir / "catalog.json"
 
     async def get_models(self, refresh: bool = False, sort: str = "popular") -> list[CatalogModel]:
-        """Return the cached catalog, refreshing it when stale."""
-        if not refresh and self.cache_file.is_file():
+        """Return the cached catalog, refreshing it when stale.
+
+        If the network is unavailable, a stale cache is used rather than
+        failing, so the TUI and mirror remain usable offline.
+        """
+        cached_models: list[CatalogModel] | None = None
+        if self.cache_file.is_file():
             try:
                 cache = CatalogCache.model_validate_json(self.cache_file.read_text(encoding="utf-8"))
+                cached_models = cache.models
                 age = (utcnow() - cache.fetched_at).total_seconds()
-                if age < self.settings.catalog_cache_ttl_seconds:
+                if not refresh and age < self.settings.catalog_cache_ttl_seconds:
                     return self._attach_cached_tags(cache.models)
             except (OSError, ValueError):
                 pass
-        models = await self.fetch_models(sort=sort)
+        try:
+            models = await self.fetch_models(sort=sort)
+        except CatalogError:
+            if cached_models is not None:
+                return self._attach_cached_tags(cached_models)
+            raise
+        if not models:
+            if cached_models is not None:
+                return self._attach_cached_tags(cached_models)
+            raise CatalogError("No models were parsed from the Ollama library")
         self.settings.ensure_directories()
-        self.cache_file.write_text(
-            CatalogCache(models=models).model_dump_json(indent=2), encoding="utf-8"
+        _atomic_write_text(
+            self.cache_file, CatalogCache(models=models).model_dump_json(indent=2)
         )
         return self._attach_cached_tags(models)
 
@@ -278,19 +295,28 @@ class OllamaCatalog:
 
     async def get_tags(self, name: str, refresh: bool = False) -> list[ModelTag]:
         cache_file = self._tags_cache_file(name)
-        if not refresh and cache_file.is_file():
+        cached_tags: list[ModelTag] | None = None
+        if cache_file.is_file():
             try:
                 cache = TagCache.model_validate_json(cache_file.read_text(encoding="utf-8"))
+                cached_tags = cache.tags
                 age = (utcnow() - cache.fetched_at).total_seconds()
-                if age < self.settings.catalog_cache_ttl_seconds:
+                if not refresh and age < self.settings.catalog_cache_ttl_seconds:
                     return cache.tags
             except (OSError, ValueError):
                 pass
         url = f"{self.settings.catalog_base_url}/library/{quote(name)}/tags"
-        html = await self._fetch_text(url)
+        try:
+            html = await self._fetch_text(url)
+        except CatalogError:
+            if cached_tags is not None:
+                return cached_tags
+            raise
         tags = self.parse_tags(name, html)
+        if not tags and cached_tags is not None:
+            return cached_tags
         self.settings.ensure_directories()
-        cache_file.write_text(TagCache(tags=tags).model_dump_json(indent=2), encoding="utf-8")
+        _atomic_write_text(cache_file, TagCache(tags=tags).model_dump_json(indent=2))
         return tags
 
     def parse_tags(self, name: str, html: str) -> list[ModelTag]:
@@ -393,8 +419,8 @@ class OllamaCatalog:
             ):
                 continue
             if query.min_size_bytes is not None or query.max_size_bytes is not None:
-                low = query.min_size_bytes or 0
-                high = query.max_size_bytes or (1 << 62)
+                low = query.min_size_bytes if query.min_size_bytes is not None else 0
+                high = query.max_size_bytes if query.max_size_bytes is not None else (1 << 62)
                 sizes = [tag.size_bytes for tag in model.tags if tag.size_bytes]
                 if not sizes:
                     # Fall back to the parameter sizes shown on the library
@@ -426,6 +452,13 @@ class OllamaCatalog:
         if query.limit is not None:
             filtered = filtered[: query.limit]
         return filtered
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
 
 
 class CatalogError(RuntimeError):

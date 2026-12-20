@@ -13,6 +13,9 @@ from pathlib import Path
 
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_HOST_RE = re.compile(
+    r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::\d{1,5})?$"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,7 +32,8 @@ class ModelRef:
 
     @property
     def key(self) -> str:
-        return f"{self.host}/{self.repository}:{self.tag}"
+        base = f"{self.host}/{self.repository}:{self.tag}"
+        return f"{base}@{self.digest}" if self.digest else base
 
     @property
     def display_name(self) -> str:
@@ -47,7 +51,10 @@ class ModelRef:
         return f"{registry_url}/v2/{self.repository}/blobs/{digest}"
 
     def manifest_path(self, manifests_root: Path) -> Path:
-        return manifests_root / self.host / self.namespace / self.model / f"{self.tag}.json"
+        filename = f"{self.tag}.json"
+        if self.digest:
+            filename = f"{self.tag}@{self.digest.replace(':', '-')}.json"
+        return manifests_root / self.host / self.namespace / self.model / filename
 
 
 def _validate_component(value: str, what: str) -> str:
@@ -90,8 +97,12 @@ def parse_model_ref(value: str, default_host: str = "registry.ollama.ai") -> Mod
 
     _validate_component(model, "model name")
     _validate_component(tag, "tag")
-    if not host or any(part in {"", ".", ".."} for part in host.split("/")):
+    if not host or not _HOST_RE.match(host):
         raise ValueError(f"Invalid registry host: {host!r}")
+    if ":" in host and not host.endswith("]"):
+        port = host.rsplit(":", 1)[-1]
+        if port.isdigit() and not 1 <= int(port) <= 65535:
+            raise ValueError(f"Invalid registry port in {host!r}")
 
     return ModelRef(host=host, namespace=namespace, model=model, tag=tag, digest=digest)
 
@@ -104,7 +115,7 @@ def blob_filename(digest: str) -> str:
 
 
 def digest_from_filename(filename: str) -> str:
-    if filename.startswith("sha256-") and len(filename) == len("sha256-") + 64:
+    if re.fullmatch(r"sha256-[0-9a-f]{64}", filename):
         return "sha256:" + filename.removeprefix("sha256-")
     raise ValueError(f"Not a blob filename: {filename!r}")
 

@@ -160,6 +160,7 @@ class MirrorStore:
             namespace=ref.namespace,
             tag=ref.tag,
             registry=ref.host,
+            digest=ref.digest,
             manifest_digest=manifest.digest,
             manifest_path=str(manifest_path.relative_to(self.settings.mirror_dir)),
             config_digest=manifest.config.digest if manifest.config else None,
@@ -236,9 +237,12 @@ class MirrorStore:
                 removed.append(digest)
         return removed
 
-    def cleanup_partial_files(self) -> int:
+    def cleanup_partial_files(self, grace_seconds: int = 3600) -> int:
         count = 0
+        now = time.time()
         for path in self.settings.blobs_dir.glob("*.part*"):
+            if grace_seconds and now - path.stat().st_mtime < grace_seconds:
+                continue
             path.unlink(missing_ok=True)
             count += 1
         return count
@@ -436,7 +440,11 @@ class MirrorStore:
                         )
                     )
                     continue
-                if existing is not None and not force:
+                if (
+                    existing is not None
+                    and existing.manifest_digest != entry.manifest_digest
+                    and not force
+                ):
                     raise MirrorError(
                         f"{entry.display_name} already exists with different content "
                         "(use force to replace it)"
@@ -498,7 +506,11 @@ class MirrorStore:
                     )
                 )
                 continue
-            if existing is not None and not force:
+            if (
+                existing is not None
+                and existing.manifest_digest != entry.manifest_digest
+                and not force
+            ):
                 raise MirrorError(
                     f"{entry.display_name} already exists with different content "
                     "(use force to replace it)"
@@ -761,7 +773,13 @@ class MirrorStore:
         manifest_path = self._entry_manifest_path(entry)
         if not manifest_path.is_file():
             raise MirrorError(f"Manifest for {entry.display_name} is missing from the mirror")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_data = manifest_path.read_bytes()
+        manifest_digest = "sha256:" + hashlib.sha256(manifest_data).hexdigest()
+        if manifest_digest != entry.manifest_digest:
+            raise MirrorError(
+                f"Manifest for {entry.display_name} is corrupt; run 'mirror verify'"
+            )
+        manifest = json.loads(manifest_data)
         layers = manifest.get("layers", [])
 
         for descriptor in [manifest.get("config"), *layers]:
@@ -771,6 +789,11 @@ class MirrorStore:
             path = self.settings.blobs_dir / blob_filename(digest)
             if not path.is_file():
                 raise MirrorError(f"Blob {digest} for {entry.display_name} is missing from the mirror")
+            expected_size = int(descriptor.get("size") or 0)
+            if expected_size and path.stat().st_size != expected_size:
+                raise MirrorError(
+                    f"Blob {digest} for {entry.display_name} has an unexpected size"
+                )
             if not await ollama.blob_exists(digest):
                 await ollama.push_blob(digest, path, progress, model=entry.display_name)
 
@@ -869,7 +892,8 @@ def parse_refs(values: Iterable[str], default_host: str = "registry.ollama.ai") 
     return [parse_model_ref(value, default_host=default_host) for value in values]
 
 def _entry_reference(entry: MirrorModel) -> str:
-    return f"{entry.registry}/{entry.namespace}/{entry.name}:{entry.tag}"
+    base = f"{entry.registry}/{entry.namespace}/{entry.name}:{entry.tag}"
+    return f"{base}@{entry.digest}" if entry.digest else base
 
 
 def _temporary_path(path: Path) -> Path:

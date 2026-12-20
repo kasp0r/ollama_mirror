@@ -33,6 +33,7 @@ async def test_tui_config_save(
     settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = tmp_path / "config.toml"
+    config_path.write_text('unknown_setting = "drop me"\n')
     monkeypatch.setenv(CONFIG_FILE_ENV, str(config_path))
     app = MirrorApp(settings)
     async with app.run_test(size=(120, 50)) as pilot:
@@ -46,5 +47,7 @@ async def test_tui_config_save(
         await pilot.click("#save")
         await pilot.pause()
         assert not isinstance(app.screen, ConfigScreen)
-        assert read_config_data(config_path)["mirror_dir"] == str(new_mirror)
+        saved = read_config_data(config_path)
+        assert saved["mirror_dir"] == str(new_mirror)
+        assert "unknown_setting" not in saved
         assert app.settings.mirror_dir == new_mirror

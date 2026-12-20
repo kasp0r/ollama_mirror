@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from ollama_mirror.references import blob_filename, parse_model_ref
@@ -43,6 +45,8 @@ def test_parse_manifest_digest() -> None:
     ref = parse_model_ref(f"qwen3@{digest}")
     assert ref.digest == digest
     assert ref.manifest_reference == digest
+    assert ref.key.endswith(f"@{digest}")
+    assert ref.manifest_path(Path("/tmp/manifests")).name == f"latest@sha256-{'a' * 64}.json"
 
 
 @pytest.mark.parametrize("value", ["", "../bad", "a//b", "bad name"])

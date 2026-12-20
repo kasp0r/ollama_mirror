@@ -8,7 +8,7 @@ import respx
 
 from ollama_mirror.config import Settings
 from ollama_mirror.references import blob_filename, parse_model_ref
-from ollama_mirror.registry import Descriptor, RegistryClient
+from ollama_mirror.registry import ChecksumError, Descriptor, RegistryClient
 
 
 @respx.mock
@@ -42,3 +42,15 @@ async def test_download_resumes_partial_file(settings: Settings) -> None:
     assert route.called
     assert destination.read_bytes() == data
     assert not part.exists()
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_manifest_digest_mismatch(settings: Settings) -> None:
+    ref = parse_model_ref("qwen3@sha256:" + "a" * 64, default_host="registry.test")
+    respx.get("https://registry.test/v2/library/qwen3/manifests/" + ref.manifest_reference).respond(
+        200, content=b'{"schemaVersion": 2, "layers": []}'
+    )
+    async with RegistryClient(settings) as client:
+        with pytest.raises(ChecksumError, match="Manifest digest mismatch"):
+            await client.get_manifest(ref)

@@ -29,3 +29,11 @@ def test_openapi(settings: Settings) -> None:
         assert "/api/v1/mirror/pull" in paths
         assert "/api/v1/mirror/import" in paths
         assert "/api/v1/catalog/models" in paths
+
+
+def test_invalid_model_reference_returns_400(settings: Settings) -> None:
+    app = create_app(settings)
+    with TestClient(app) as client:
+        response = client.post("/api/v1/mirror/pull", json={"models": ["bad name"]})
+        assert response.status_code == 400
+        assert "Invalid model name" in response.json()["detail"]

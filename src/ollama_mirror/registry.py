@@ -125,9 +125,15 @@ class RegistryClient:
         raw = response.content
         try:
             payload = json.loads(raw)
+            actual_digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+            if ref.digest and actual_digest != ref.digest:
+                raise ChecksumError(
+                    f"Manifest digest mismatch for {ref.display_name}: "
+                    f"expected {ref.digest}, got {actual_digest}"
+                )
             manifest = Manifest(
                 raw=raw,
-                digest="sha256:" + hashlib.sha256(raw).hexdigest(),
+                digest=actual_digest,
                 config=Descriptor.model_validate(payload["config"]) if payload.get("config") else None,
                 layers=[Descriptor.model_validate(item) for item in payload.get("layers", [])],
             )
@@ -213,6 +219,13 @@ class RegistryClient:
                 raise ModelNotFoundError(f"Blob {descriptor.digest} is missing from the registry")
             if response.status_code not in (200, 206):
                 raise RegistryError(f"Blob request failed with HTTP {response.status_code}")
+            if response.status_code == 206 and offset:
+                content_range = response.headers.get("Content-Range", "")
+                if not content_range.startswith(f"bytes {offset}-"):
+                    part.unlink(missing_ok=True)
+                    raise RegistryError(
+                        f"Registry resumed {descriptor.digest} from an unexpected offset"
+                    )
             if response.status_code == 200 and offset:
                 # Server ignored the Range header: restart the partial file.
                 offset = 0
@@ -288,6 +301,7 @@ def _response_total(response: httpx.Response, offset: int) -> int:
     if length and length.isdigit():
         return int(length) + offset
     return 0
+
 
 class _AsyncFileLock:
     """A small async wrapper around an advisory ``flock`` lock."""

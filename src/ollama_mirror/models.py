@@ -102,6 +102,7 @@ class MirrorModel(BaseModel):
     registry: str = "registry.ollama.ai"
     manifest_digest: str
     manifest_path: str
+    digest: str | None = None
     config_digest: str | None = None
     blobs: list[MirrorBlob] = Field(default_factory=list)
     size_bytes: int = 0
@@ -168,8 +169,8 @@ class ModelQuery(BaseModel):
     only_local: bool = False
     sort_by: Literal["name", "updated", "size", "pulls"] = "name"
     descending: bool = False
-    limit: int | None = None
-    offset: int = 0
+    limit: int | None = Field(default=None, ge=1)
+    offset: int = Field(default=0, ge=0)
 
 
 class JobStatus(StrEnum):
