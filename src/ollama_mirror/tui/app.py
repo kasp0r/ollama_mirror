@@ -19,6 +19,7 @@ from ..models import (
     MirrorModel,
     MirrorStats,
     ModelQuery,
+    ModelTag,
     ProgressEvent,
     utcnow,
 )
@@ -72,28 +73,45 @@ def _format_disk_usage(total: int | None, used: int | None, free: int | None) ->
     )
 
 
-class TagScreen(ModalScreen[str | None]):
-    """Modal showing the tags of one model family."""
+class TagScreen(ModalScreen[list[str] | None]):
+    """Modal for selecting one or more tags of a model family."""
 
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
-        Binding("escape", "close", "Close")
+        Binding("escape", "close", "Close"),
+        Binding("space", "toggle_select", "Select"),
+        Binding("a", "select_all", "All"),
+        Binding("p", "confirm", "Mirror"),
     ]
 
     def __init__(self, service: MirrorService, model: str) -> None:
         super().__init__()
         self.service = service
         self.model = model
-        self.tags: dict[str, str] = {}
+        self.tags: dict[str, ModelTag] = {}
+        self.tag_order: list[str] = []
+        self.selected: set[str] = set()
+        self.current_tag: str | None = None
+        self.mirrored_tags: set[str] = set()
 
     def compose(self) -> ComposeResult:
         with Vertical(id="tag-dialog"):
-            yield Static(f"Tags for {self.model} (Enter mirrors a tag)", id="tag-title")
+            yield Static(f"Tags for {self.model}", id="tag-title")
+            yield Static(
+                "Space select · a select all · p/Enter mirror · Esc close",
+                id="tag-help",
+            )
             yield DataTable(id="tags-table", cursor_type="row")
-            yield Static("Esc to close", classes="help")
+            yield Static("Loading tags…", id="tag-summary")
 
     def on_mount(self) -> None:
         table = self.query_one("#tags-table", DataTable)
-        table.add_columns("Tag", "Size", "Context", "Quantization", "Updated")
+        table.add_column("", key="sel", width=3)
+        table.add_column("Tag", key="tag")
+        table.add_column("Size", key="size")
+        table.add_column("Context", key="context")
+        table.add_column("Quantization", key="quantization")
+        table.add_column("Updated", key="updated")
+        table.add_column("Mirrored", key="mirrored")
         self.load_tags()
 
     @work(exclusive=True, group="tags")
@@ -103,23 +121,83 @@ class TagScreen(ModalScreen[str | None]):
             tags = await self.service.catalog_tags(self.model)
         except Exception as exc:
             self.query_one("#tag-title", Static).update(f"Failed to load tags: {exc}")
+            self.query_one("#tag-summary", Static).update("")
             return
+        try:
+            mirrored = await self.service.mirror_models()
+            self.mirrored_tags = {
+                entry.tag for entry in mirrored if entry.name == self.model
+            }
+        except Exception:
+            self.mirrored_tags = set()
         for tag in tags:
-            self.tags[tag.name] = tag.tag
+            self.tags[tag.name] = tag
+            self.tag_order.append(tag.name)
             table.add_row(
+                "",
                 tag.name,
                 tag.size_display or format_bytes(tag.size_bytes),
                 tag.context_display or "-",
                 tag.quantization or "-",
                 tag.updated_text or "-",
+                "✓" if tag.tag in self.mirrored_tags else "",
                 key=tag.name,
             )
         if not tags:
             self.query_one("#tag-title", Static).update(f"No tags found for {self.model}")
+        elif self.current_tag is None:
+            self.current_tag = self.tag_order[0]
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        if not self.selected:
+            message = "No tags selected (Enter mirrors the highlighted tag)"
+        else:
+            total = sum(self.tags[name].size_bytes or 0 for name in self.selected)
+            unknown = sum(1 for name in self.selected if not self.tags[name].size_bytes)
+            message = f"{len(self.selected)} selected · {format_bytes(total)}"
+            if unknown:
+                message += f" · {unknown} size(s) unknown"
+        self.query_one("#tag-summary", Static).update(message)
+
+    def _refresh_marks(self) -> None:
+        table = self.query_one("#tags-table", DataTable)
+        for name in self.tag_order:
+            table.update_cell(name, "sel", "●" if name in self.selected else "")
+
+    def action_toggle_select(self) -> None:
+        if not self.current_tag:
+            return
+        if self.current_tag in self.selected:
+            self.selected.remove(self.current_tag)
+        else:
+            self.selected.add(self.current_tag)
+        self._refresh_marks()
+        self._update_summary()
+
+    def action_select_all(self) -> None:
+        if self.tag_order and all(name in self.selected for name in self.tag_order):
+            self.selected.clear()
+        else:
+            self.selected.update(self.tag_order)
+        self._refresh_marks()
+        self._update_summary()
+
+    def action_confirm(self) -> None:
+        if self.selected:
+            self.dismiss([name for name in self.tag_order if name in self.selected])
+        elif self.current_tag:
+            self.dismiss([self.current_tag])
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.row_key.value:
+            self.current_tag = str(event.row_key.value)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.row_key.value:
-            self.dismiss(str(event.row_key.value))
+        if self.selected:
+            self.dismiss([name for name in self.tag_order if name in self.selected])
+        elif event.row_key.value:
+            self.dismiss([str(event.row_key.value)])
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -142,7 +220,9 @@ class MirrorApp(App[None]):
     #log { height: 8; border-top: solid $primary; }
     #tag-dialog { width: 80%; height: 80%; background: $surface; border: thick $primary; padding: 1; }
     #tag-title { height: 2; }
+    #tag-help { height: 1; color: $text-muted; }
     #tags-table { height: 1fr; }
+    #tag-summary { height: 1; margin-top: 1; }
     .help { height: 1; color: $text-muted; }
     """
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -405,9 +485,9 @@ class MirrorApp(App[None]):
         if self.current_model:
             self.push_screen(TagScreen(self.service, self.current_model), self._on_tag_selected)
 
-    def _on_tag_selected(self, tag_name: str | None) -> None:
-        if tag_name:
-            self.run_mirror([tag_name])
+    def _on_tag_selected(self, tag_names: list[str] | None) -> None:
+        if tag_names:
+            self.run_mirror(tag_names)
 
     def _target_models(self) -> list[str]:
         if self.selected:

@@ -37,7 +37,8 @@ src/ollama_mirror/
   service.py         MirrorService - business logic shared by all front-ends
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
-  tui/               Textual UI (catalog, filters, tags, config pane, progress)
+  tui/               Textual UI (catalog, filters, multi-tag picker, config,
+                     storage usage, progress)
   mcp/               Reserved for the future MCP server
   cli.py             Typer CLI
 tests/               pytest suite (network is mocked with respx)

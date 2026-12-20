@@ -6,8 +6,9 @@ from textual.widgets import DataTable, Input, Static
 from ollama_mirror.catalog import OllamaCatalog
 from ollama_mirror.config import CONFIG_FILE_ENV, Settings
 from ollama_mirror.config_service import read_config_data
+from ollama_mirror.models import ModelTag
 from ollama_mirror.service import MirrorService
-from ollama_mirror.tui.app import MirrorApp
+from ollama_mirror.tui.app import MirrorApp, TagScreen
 from ollama_mirror.tui.config import ConfigScreen
 
 
@@ -60,3 +61,55 @@ async def test_tui_config_save(
         assert saved["mirror_dir"] == str(new_mirror)
         assert "unknown_setting" not in saved
         assert app.settings.mirror_dir == new_mirror
+
+
+@pytest.mark.asyncio
+async def test_tag_picker_multi_select(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_tags(self, name: str, refresh: bool = False) -> list[ModelTag]:
+        return [
+            ModelTag(
+                name="qwen3:4b",
+                model="qwen3",
+                tag="4b",
+                size_bytes=2_500_000_000,
+                size_display="2.5GB",
+                context_display="256K",
+            ),
+            ModelTag(
+                name="qwen3:8b",
+                model="qwen3",
+                tag="8b",
+                size_bytes=5_200_000_000,
+                size_display="5.2GB",
+                context_display="40K",
+            ),
+        ]
+
+    monkeypatch.setattr(OllamaCatalog, "get_tags", fake_tags)
+    app = MirrorApp(settings)
+    captured: list[list[str]] = []
+    app.run_mirror = captured.append  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.current_model = "qwen3"
+        app.action_show_tags()
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, TagScreen)
+        for _ in range(10):
+            await pilot.pause()
+            if screen.tag_order:
+                break
+        assert screen.tag_order == ["qwen3:4b", "qwen3:8b"]
+
+        screen.current_tag = "qwen3:4b"
+        await pilot.press("space")
+        assert screen.selected == {"qwen3:4b"}
+        assert "1 selected" in str(screen.query_one("#tag-summary", Static).render())
+
+        screen.current_tag = "qwen3:8b"
+        screen.action_toggle_select()
+        assert screen.selected == {"qwen3:4b", "qwen3:8b"}
+        await pilot.press("enter")
+        await pilot.pause()
+        assert captured == [["qwen3:4b", "qwen3:8b"]]

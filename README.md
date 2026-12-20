@@ -234,14 +234,19 @@ ollama-mirror tui
 ![Ollama Mirror terminal UI](docs/images/tui_screenshot.png)
 
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
-selected, `i` import selected into Ollama, `enter` view/mirror tags, `c`
-configuration, `r` refresh, `q` quit. Filters are available for name,
-capability, size and update date. The TUI works from the cache and the mirror
-when offline. Storage lines show used/available space on the mirror disk and
-the Ollama models disk, plus the space consumed by mirrored models. Set
-`ollama_models_dir` (or `OLLAMA_MODELS`) when the Ollama model store is not in
-the standard `~/.ollama/models` location. The configuration pane validates values,
-checks that the mirror directory is writable, and can test connectivity to the
+the latest tag of selected models, `i` import selected into Ollama, `enter`
+open the tag picker, `c` configuration, `r` refresh, `q` quit. In the tag
+picker, `space` toggles individual tags, `a` selects all tags, and `p` or
+`Enter` mirrors the selection. The picker shows per-tag sizes, a running
+selected-size total, and whether a tag is already mirrored.
+
+Filters are available for name, capability, size and update date. The TUI
+works from the cache and the mirror when offline. Storage lines show
+used/available space on the mirror disk and the Ollama models disk, plus the
+space consumed by mirrored models. Set `ollama_models_dir` (or
+`OLLAMA_MODELS`) when the Ollama model store is not in the standard
+`~/.ollama/models` location. The configuration pane validates values, checks
+that the mirror directory is writable, and can test connectivity to the
 daemon, registry and catalog.
 
 ## API service
