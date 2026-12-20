@@ -38,7 +38,7 @@ src/ollama_mirror/
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
   tui/               Textual UI (catalog, filters, multi-tag picker, config,
-                     storage usage, progress)
+                     storage usage, deletion, progress)
   mcp/               Reserved for the future MCP server
   cli.py             Typer CLI
 tests/               pytest suite (network is mocked with respx)

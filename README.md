@@ -236,10 +236,13 @@ ollama-mirror tui
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
 the latest tag of selected models, `i` import selected into Ollama, `enter`
 open the tag picker, `P` (shift+p) mirror all tags for the selected model(s)
-after confirmation, `c` configuration, `r` refresh, `q` quit. In the tag
-picker, `space` toggles individual tags, `a` selects all tags, and `p` or
-`Enter` mirrors the selection. The picker shows per-tag sizes, a running
-selected-size total, and whether a tag is already mirrored.
+after confirmation, `d` remove mirrored tags for the selected model(s), `c`
+configuration, `r` refresh, `q` quit. In the tag picker, `space` toggles
+individual tags, `a` selects all tags, `p` or `Enter` mirrors the selection,
+and `d` removes the selected/highlighted tag(s) from the mirror. All deletions
+require confirmation and never delete models from the Ollama daemon. The
+picker shows per-tag sizes, a running selected-size total, and whether a tag is
+already mirrored.
 
 Filters are available for name, capability, size and update date. The TUI
 works from the cache and the mirror when offline. Storage lines show
