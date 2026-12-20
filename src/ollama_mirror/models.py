@@ -142,6 +142,14 @@ class MirrorStats(BaseModel):
         return self.total_bytes
 
 
+class BackupFile(BaseModel):
+    """Integrity metadata for one file inside a backup archive."""
+
+    path: str = Field(min_length=1)
+    size: int = Field(ge=0)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class BackupMetadata(BaseModel):
     """Metadata stored at the root of a portable mirror backup archive."""
 
@@ -149,6 +157,9 @@ class BackupMetadata(BaseModel):
     created_at: datetime = Field(default_factory=utcnow)
     tool_version: str = ""
     models: list[str] = Field(default_factory=list)
+    # SHA-256/size inventory for index.json, manifests and blobs.  This is
+    # corruption detection, not a signature; it does not prove authenticity.
+    files: list[BackupFile] = Field(default_factory=list)
 
 
 class TransferResult(BaseModel):

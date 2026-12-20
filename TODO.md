@@ -44,6 +44,7 @@ all pass on a clean checkout; CI is green.
 - [ ] Support authenticated/private registries (token/basic auth, custom CA).
 - [ ] Support registry mirrors/proxies and `registry_url` per model reference.
 - [x] Add `mirror backup`/`mirror restore` for portable tar archives.
+- [x] Add a SHA-256/size integrity inventory to backup metadata.
 - [x] Add `mirror copy --from` to copy from another mirror directory.
 - [x] Add `mirror import --from` to load directly from a shared mirror.
 - [ ] Add `mirror export`/`mirror import-archive` aliases if users expect them.

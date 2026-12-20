@@ -33,6 +33,7 @@ from typing import IO, Any
 from . import __version__
 from .config import Settings, config_file_path, resolve_ollama_models_dir
 from .models import (
+    BackupFile,
     BackupMetadata,
     MirrorBlob,
     MirrorIndex,
@@ -350,37 +351,59 @@ class MirrorStore:
                 if not result.ok:
                     raise MirrorError(f"Cannot back up {entry.display_name}: verification failed")
 
-        metadata = BackupMetadata(
-            tool_version=__version__,
-            models=[entry.key for entry in entries],
-        )
         subset = MirrorIndex(models={entry.key: entry for entry in entries})
+        index_bytes = subset.model_dump_json(indent=2).encode()
+        inventory: list[BackupFile] = [
+            BackupFile(
+                path="index.json",
+                size=len(index_bytes),
+                sha256=hashlib.sha256(index_bytes).hexdigest(),
+            )
+        ]
         output.parent.mkdir(parents=True, exist_ok=True)
         temporary = _temporary_path(output)
         mode: Any = "w:gz" if output.suffix in {".gz", ".tgz"} else "w"
         try:
             with tarfile.open(temporary, mode) as archive:
-                _tar_add_bytes(archive, "backup.json", metadata.model_dump_json(indent=2).encode())
-                _tar_add_bytes(archive, "index.json", subset.model_dump_json(indent=2).encode())
-                seen_blobs: set[str] = set()
+                _tar_add_bytes(archive, "index.json", index_bytes)
+                seen_paths = {"index.json"}
                 for entry in entries:
                     manifest_path = self._entry_manifest_path(entry)
                     if not manifest_path.is_file():
                         raise MirrorError(f"Manifest for {entry.display_name} is missing")
-                    archive.add(manifest_path, arcname=entry.manifest_path, recursive=False)
+                    manifest_data = manifest_path.read_bytes()
+                    manifest_sha256 = hashlib.sha256(manifest_data).hexdigest()
+                    if manifest_sha256 != entry.manifest_digest.removeprefix("sha256:"):
+                        raise MirrorError(
+                            f"Manifest for {entry.display_name} is corrupt; "
+                            "run 'mirror verify' before backing up"
+                        )
+                    _tar_add_bytes(archive, entry.manifest_path, manifest_data)
+                    inventory.append(
+                        BackupFile(
+                            path=entry.manifest_path,
+                            size=len(manifest_data),
+                            sha256=manifest_sha256,
+                        )
+                    )
+                    seen_paths.add(entry.manifest_path)
                     for blob in entry.blobs:
-                        if blob.digest in seen_blobs:
+                        blob_path = f"blobs/{blob_filename(blob.digest)}"
+                        if blob_path in seen_paths:
                             continue
-                        seen_blobs.add(blob.digest)
+                        seen_paths.add(blob_path)
                         path = self.settings.blobs_dir / blob_filename(blob.digest)
                         if not path.is_file():
                             raise MirrorError(
                                 f"Blob {blob.digest} for {entry.display_name} is missing"
                             )
-                        archive.add(
-                            path,
-                            arcname=f"blobs/{blob_filename(blob.digest)}",
-                            recursive=False,
+                        archive.add(path, arcname=blob_path, recursive=False)
+                        inventory.append(
+                            BackupFile(
+                                path=blob_path,
+                                size=blob.size,
+                                sha256=blob.digest.removeprefix("sha256:"),
+                            )
                         )
                         emit(
                             progress,
@@ -393,6 +416,14 @@ class MirrorStore:
                                 message=f"backed up {entry.display_name}",
                             ),
                         )
+                metadata = BackupMetadata(
+                    tool_version=__version__,
+                    models=[entry.key for entry in entries],
+                    files=inventory,
+                )
+                _tar_add_bytes(
+                    archive, "backup.json", metadata.model_dump_json(indent=2).encode()
+                )
             os.replace(temporary, output)
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -421,10 +452,11 @@ class MirrorStore:
                 raise MirrorError(
                     f"Backup format {metadata.format_version} is newer than supported version 1"
                 )
-            archived_index = MirrorIndex.model_validate_json(
-                _read_tar_member(archive, members, "index.json")
+            index_bytes = _read_tar_member(archive, members, "index.json")
+            archived_index = MirrorIndex.model_validate_json(index_bytes)
+            self._validate_archive_contents(
+                members, archived_index, metadata.files, index_bytes
             )
-            self._validate_archive_contents(members, archived_index)
             entries = self._select_entries(archived_index, refs)
             for entry in entries:
                 self._validate_entry(entry, members)
@@ -628,18 +660,65 @@ class MirrorStore:
         return members
 
     def _validate_archive_contents(
-        self, members: dict[str, tarfile.TarInfo], index: MirrorIndex
+        self,
+        members: dict[str, tarfile.TarInfo],
+        index: MirrorIndex,
+        files: list[BackupFile] | None = None,
+        index_bytes: bytes | None = None,
     ) -> None:
         expected = {"backup.json", "index.json"}
+        expected_files = {"index.json"}
         for entry in index.models.values():
             expected.add(entry.manifest_path)
+            expected_files.add(entry.manifest_path)
+            if entry.manifest_path not in members:
+                raise MirrorError(f"Archive is missing manifest {entry.manifest_path}")
             for blob in entry.blobs:
-                expected.add(f"blobs/{blob_filename(blob.digest)}")
+                blob_path = f"blobs/{blob_filename(blob.digest)}"
+                expected.add(blob_path)
+                expected_files.add(blob_path)
+                if blob_path not in members:
+                    raise MirrorError(f"Archive is missing blob {blob.digest}")
         for name, member in members.items():
             if member.isdir():
                 continue
             if name not in expected:
                 raise MirrorError(f"Unexpected file in backup archive: {name!r}")
+        if not files:
+            return  # older backup format without an integrity inventory
+
+        inventory = {item.path: item for item in files}
+        if len(inventory) != len(files):
+            raise MirrorError("Backup integrity inventory contains duplicate paths")
+        if set(inventory) != expected_files:
+            missing = sorted(expected_files - set(inventory))
+            extra = sorted(set(inventory) - expected_files)
+            raise MirrorError(
+                f"Backup integrity inventory does not match its index "
+                f"(missing={missing}, extra={extra})"
+            )
+        index_entry = inventory["index.json"]
+        if index_bytes is None or len(index_bytes) != index_entry.size:
+            raise MirrorError("Backup index.json size does not match its metadata")
+        if hashlib.sha256(index_bytes).hexdigest() != index_entry.sha256:
+            raise MirrorError("Backup index.json checksum does not match its metadata")
+        for entry in index.models.values():
+            manifest_entry = inventory[entry.manifest_path]
+            if manifest_entry.sha256 != entry.manifest_digest.removeprefix("sha256:"):
+                raise MirrorError(
+                    f"Backup metadata hash mismatch for manifest {entry.manifest_path}"
+                )
+            if members[entry.manifest_path].size != manifest_entry.size:
+                raise MirrorError(
+                    f"Backup size mismatch for manifest {entry.manifest_path}"
+                )
+            for blob in entry.blobs:
+                blob_path = f"blobs/{blob_filename(blob.digest)}"
+                blob_entry = inventory[blob_path]
+                if blob_entry.sha256 != blob.digest.removeprefix("sha256:"):
+                    raise MirrorError(f"Backup metadata hash mismatch for blob {blob.digest}")
+                if blob_entry.size != blob.size or members[blob_path].size != blob.size:
+                    raise MirrorError(f"Backup size mismatch for blob {blob.digest}")
 
     def _restore_entry(
         self,
