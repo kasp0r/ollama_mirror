@@ -233,26 +233,99 @@ ollama-mirror tui
 
 ![Ollama Mirror terminal UI](docs/images/tui_screenshot.png)
 
-Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
-the latest tag of selected models, `i` import selected into Ollama, `enter`
-open the tag picker, `l` select model families installed in the Ollama daemon,
-`P` (shift+p) mirror all tags for the selected model(s) after confirmation,
-`d` remove mirrored tags for the selected model(s), `c`
-configuration, `r` refresh, `q` quit. In the tag picker, `space` toggles
-individual tags, `a` selects all tags, `p` or `Enter` mirrors the selection,
-and `d` removes the selected/highlighted tag(s) from the mirror. All deletions
-require confirmation and never delete models from the Ollama daemon. The
-picker shows per-tag sizes, a running selected-size total, and whether a tag is
-already mirrored.
+The TUI has a **model-family table** and a **tag picker**. Selections persist
+while you filter, so you can search for several models, select them, and then
+mirror them together.
 
-Filters are available for name, capability, size and update date. The TUI
-works from the cache and the mirror when offline. Storage lines show
-used/available space on the mirror disk and the Ollama models disk, plus the
-space consumed by mirrored models. Set `ollama_models_dir` (or
-`OLLAMA_MODELS`) when the Ollama model store is not in the standard
-`~/.ollama/models` location. The configuration pane validates values, checks
-that the mirror directory is writable, and can test connectivity to the
-daemon, registry and catalog.
+### Main screen
+
+| Key | Action |
+|-----|--------|
+| `/` | Focus the name/description filter |
+| `Space` | Select/deselect the highlighted model family |
+| `a` | Select/deselect all model families matching the current filter |
+| `l` | Select/deselect model families with at least one tag installed in the Ollama daemon |
+| `p` | Mirror the `latest` tag of selected model families (or the highlighted family) |
+| `P` (Shift+P) | Mirror **all tags** of selected/current model families, with a size summary and confirmation |
+| `Enter` | Open the tag picker for the highlighted model family |
+| `i` | Import selected/current mirrored models into the Ollama daemon (works offline) |
+| `d` | Remove mirrored tags for selected/current model families (confirmation required) |
+| `c` | Open the configuration pane |
+| `r` | Refresh catalog, mirror, and daemon information |
+| `Esc` | Clear the current selection |
+| `q` | Quit |
+
+`l` selects model **families**, not exact installed versions. Use the tag
+picker or CLI when you need a specific version.
+
+### Tag picker
+
+| Key | Action |
+|-----|--------|
+| `Space` | Toggle the highlighted tag |
+| `a` | Select/deselect all tags |
+| `Enter` or `p` | Mirror selected tags; if none are selected, mirror the highlighted tag |
+| `d` | Remove selected/highlighted tags from the mirror (confirmation required) |
+| `Esc` | Close the picker |
+
+The picker shows per-tag size, context, quantization, update information and
+whether the tag is already mirrored. It also shows the selected tag count and
+combined size, including a note when some sizes are unknown.
+
+### Common workflows
+
+**Mirror specific versions of a model**
+
+1. Press `/`, search for the model, then press `Enter`.
+2. In the tag picker, press `Space` on the tags you want.
+3. Press `Enter` or `p` to mirror them.
+
+**Mirror only `latest` for several models**
+
+1. Select model families with `Space` (or `a` for all filtered models).
+2. Press `p`.
+
+**Mirror every version of a model family**
+
+1. Highlight or select the family.
+2. Press `P` and review the tag count and combined size.
+3. Press `y` or click **Yes** to confirm. This can download a very large amount
+   of data.
+
+**Mirror models already installed in Ollama**
+
+1. Press `l` to select catalog families that have at least one installed tag.
+2. Use `p`, `P`, or the tag picker to choose what to mirror.
+
+**Restore mirrored models into Ollama while offline**
+
+1. Select the model family (or leave it highlighted).
+2. Press `i`. All mirrored tags for that family are imported through the
+   Ollama HTTP API.
+
+**Remove models from the mirror**
+
+- Press `d` on the main screen to remove all mirrored tags for the selected
+  family/families.
+- Press `d` in the tag picker to remove only the selected/highlighted tags.
+
+All deletions require confirmation and only affect the mirror; they never
+remove models from the Ollama daemon. Blobs still referenced by another
+mirrored tag are kept.
+
+### Filters, storage, offline use and configuration
+
+- Filter model families by name/description, capability, size and update date.
+  Exact sizes and tag details are loaded on demand and cached.
+- The storage lines show used/available space on the mirror disk and the
+  Ollama models disk, plus space consumed by mirrored models.
+- The TUI uses cached catalog/tag data and the mirror when offline. Tag details
+  that were never cached require network access once.
+- Set `ollama_models_dir` (or `OLLAMA_MODELS`) when the Ollama model store is
+  not in the standard `~/.ollama/models` location.
+- Press `c` to open the configuration pane. It validates values, checks that
+  the mirror directory is writable, and can test connectivity to the daemon,
+  registry and catalog.
 
 ## API service
 
