@@ -63,7 +63,9 @@ ollama run qwen3:4b
 
 A container image and Compose setup are provided. The image is Linux-first and
 uses host networking so it can reach an Ollama daemon bound to the host's
-`127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`.
+`127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`, and the writable config file
+is stored at `/data/config.toml` so TUI configuration survives container
+restarts.
 
 ```bash
 # Build the image
@@ -108,8 +110,9 @@ docker run --rm --network host \
   ollama-mirror:local serve
 ```
 
-To write a backup outside the mirror directory from a container, mount an
-additional host path:
+Without `-o`, a timestamped archive is written to the working directory
+(`/data` in the container), which is persisted by the mirror mount. To write
+it elsewhere, mount an additional host path:
 
 ```bash
 docker compose --profile cli run --rm -v /mnt/usb:/backup \
@@ -149,8 +152,9 @@ ollama-mirror mirror backup --verify -o /mnt/usb/ollama-mirror.tar
 ```
 
 Archives contain `backup.json`, an index, manifests and the required blobs.
-They do not contain the catalog cache, locks or partial downloads. Write the
-archive outside the mirror directory. Plain `.tar` is recommended because
+They do not contain the catalog cache, host-specific configuration, locks or
+partial downloads. Write the archive outside the mirror directory. Plain
+`.tar` is recommended because
 model blobs are already compressed; `.tar.gz` is supported but usually slower
 and barely smaller.
 
@@ -219,9 +223,12 @@ ollama-mirror tui
 ```
 
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
-selected, `i` import selected into Ollama, `enter` view/mirror tags, `r`
-refresh, `q` quit. Filters are available for name, capability, size and update
-date. The TUI works from the cache and the mirror when offline.
+selected, `i` import selected into Ollama, `enter` view/mirror tags, `c`
+configuration, `r` refresh, `q` quit. Filters are available for name,
+capability, size and update date. The TUI works from the cache and the mirror
+when offline. The configuration pane validates values, checks that the mirror
+directory is writable, and can test connectivity to the daemon, registry and
+catalog.
 
 ## API service
 
@@ -247,11 +254,50 @@ binds to localhost by default; add authentication/TLS before exposing it.
 
 ## Configuration
 
-Settings can be supplied via environment variables or a `.env` file:
+Settings can be changed in three ways:
+
+1. The TUI configuration pane (`ollama-mirror tui`, press `c`).
+2. `ollama-mirror config set ...` / `config unset ...`.
+3. Environment variables or a `.env` file.
+
+The persistent user config is a TOML file at
+`~/.config/ollama-mirror/config.toml` (or `$XDG_CONFIG_HOME/ollama-mirror/config.toml`).
+Set `OLLAMA_MIRROR_CONFIG_FILE` to use a different path. The TUI shows the
+active path, validates values and connectivity, and applies changes to the
+running TUI. API host/port changes take effect the next time `serve` starts.
+If the config file is invalid, the TUI starts with defaults so you can repair
+and save it; other commands report the error and exit.
+
+```bash
+ollama-mirror config path
+ollama-mirror config show
+ollama-mirror config set mirror_dir=/mnt/8tb/backups/ollama_mirror \
+  max_concurrent_downloads=4
+ollama-mirror config set api_cors_origins=https://one.example,https://two.example
+ollama-mirror config unset max_concurrent_downloads
+ollama-mirror config validate            # schema, paths and connectivity
+ollama-mirror config validate --offline  # skip network checks
+```
+
+Example `config.toml`:
+
+```toml
+mirror_dir = "/mnt/8tb/backups/ollama_mirror"
+ollama_host = "http://127.0.0.1:11434"
+max_concurrent_downloads = 4
+api_host = "127.0.0.1"
+api_port = 8765
+```
+
+Precedence, highest first: constructor arguments, environment variables,
+`.env`, the user TOML file, then built-in defaults. Environment overrides are
+shown by `config show` and the TUI. The config file is written atomically with
+mode `0600`; a previous version is kept as `config.toml.bak`.
 
 | Variable | Default |
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `/mnt/8tb/backups/ollama_mirror` |
+| `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |

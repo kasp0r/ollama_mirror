@@ -123,10 +123,14 @@ async def test_import_from_shared_mirror(settings: Settings, tmp_path: Path) -> 
 
 @respx.mock
 @pytest.mark.asyncio
-async def test_backup_output_must_be_outside_mirror(settings: Settings) -> None:
+async def test_backup_output_protects_internal_paths(settings: Settings) -> None:
     source, _ = await _seed_source(settings)
-    with pytest.raises(MirrorError, match="outside"):
-        source.backup(settings.mirror_dir / "backup.tar")
+    with pytest.raises(MirrorError, match="internal"):
+        source.backup(settings.blobs_dir / "backup.tar")
+    with pytest.raises(MirrorError, match="metadata"):
+        source.backup(settings.index_file)
+    # A new archive next to the index is allowed.
+    assert source.backup(settings.mirror_dir / "backup.tar").is_file()
 
 
 def test_copy_from_requires_mirror_directory(settings: Settings, tmp_path: Path) -> None:

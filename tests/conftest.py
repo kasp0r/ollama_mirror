@@ -4,7 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from ollama_mirror.config import Settings
+from ollama_mirror.config import Settings, reset_settings_cache
+
+
+@pytest.fixture(autouse=True)
+def isolated_config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests away from the developer's real config file."""
+    monkeypatch.setenv("OLLAMA_MIRROR_CONFIG_FILE", str(tmp_path / "config.toml"))
+    reset_settings_cache()
 
 
 @pytest.fixture

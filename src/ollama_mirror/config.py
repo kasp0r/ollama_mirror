@@ -7,13 +7,34 @@ local ``.env`` file.
 
 from __future__ import annotations
 
+import json
+import os
 from functools import lru_cache
 from pathlib import Path
 
+from platformdirs import user_config_dir
 from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+    TomlConfigSettingsSource,
+)
 
 DEFAULT_MIRROR_DIR = Path("/mnt/8tb/backups/ollama_mirror")
+CONFIG_FILE_ENV = "OLLAMA_MIRROR_CONFIG_FILE"
+
+
+def config_file_path() -> Path:
+    """Return the user-writable TOML configuration path.
+
+    ``OLLAMA_MIRROR_CONFIG_FILE`` overrides the default XDG location.  The
+    file is optional; environment variables and ``.env`` take precedence.
+    """
+    override = os.environ.get(CONFIG_FILE_ENV)
+    if override:
+        return Path(override).expanduser()
+    return Path(user_config_dir("ollama-mirror")) / "config.toml"
 
 
 class Settings(BaseSettings):
@@ -24,24 +45,42 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        enable_decoding=False,
     )
 
     mirror_dir: Path = Field(default=DEFAULT_MIRROR_DIR)
-    ollama_host: str = "http://127.0.0.1:11434"
-    registry_url: str = "https://registry.ollama.ai"
-    catalog_base_url: str = "https://ollama.com"
+    ollama_host: str = Field(default="http://127.0.0.1:11434", min_length=1)
+    registry_url: str = Field(default="https://registry.ollama.ai", min_length=1)
+    catalog_base_url: str = Field(default="https://ollama.com", min_length=1)
 
-    catalog_cache_ttl_seconds: int = 6 * 60 * 60
-    request_timeout_seconds: float = 30.0
-    max_concurrent_downloads: int = 3
-    download_chunk_size: int = 1024 * 1024
-    download_retries: int = 4
+    catalog_cache_ttl_seconds: int = Field(default=6 * 60 * 60, ge=0)
+    request_timeout_seconds: float = Field(default=30.0, gt=0)
+    max_concurrent_downloads: int = Field(default=3, ge=1, le=64)
+    download_chunk_size: int = Field(default=1024 * 1024, ge=4096)
+    download_retries: int = Field(default=4, ge=0, le=20)
 
-    api_host: str = "127.0.0.1"
-    api_port: int = 8765
+    api_host: str = Field(default="127.0.0.1", min_length=1)
+    api_port: int = Field(default=8765, ge=1, le=65535)
     api_cors_origins: list[str] = Field(default_factory=list)
 
     log_level: str = "INFO"
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (
+            init_settings,
+            env_settings,
+            dotenv_settings,
+            TomlConfigSettingsSource(settings_cls, toml_file=config_file_path()),
+            file_secret_settings,
+        )
 
     @field_validator("mirror_dir", mode="before")
     @classmethod
@@ -54,6 +93,29 @@ class Settings(BaseSettings):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    @field_validator("api_cors_origins", mode="before")
+    @classmethod
+    def _parse_cors_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return []
+            if text.startswith("["):
+                try:
+                    return json.loads(text)
+                except json.JSONDecodeError:
+                    pass
+            return [item.strip() for item in text.split(",") if item.strip()]
+        return value
+
+    @field_validator("log_level")
+    @classmethod
+    def _validate_log_level(cls, value: str) -> str:
+        level = value.upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("log_level must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        return level
 
     @property
     def blobs_dir(self) -> Path:
@@ -94,6 +156,25 @@ class Settings(BaseSettings):
             self.locks_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
+
+
+class IsolatedSettings(Settings):
+    """Settings loaded only from explicit arguments and defaults.
+
+    Used to validate config values independently and to let the TUI start in
+    a repair mode when the on-disk config is invalid.
+    """
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
 
 
 @lru_cache(maxsize=1)

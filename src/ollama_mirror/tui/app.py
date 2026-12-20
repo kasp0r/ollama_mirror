@@ -12,10 +12,11 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
 
-from ..config import Settings, get_settings
+from ..config import Settings, get_settings, reset_settings_cache
 from ..models import CatalogModel, LocalModel, MirrorModel, ModelQuery, ProgressEvent, utcnow
 from ..references import ModelRef
 from ..service import MirrorService, parse_refs
+from .config import ConfigScreen
 
 CAPABILITY_OPTIONS = [
     ("All capabilities", "all"),
@@ -126,6 +127,7 @@ class MirrorApp(App[None]):
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         Binding("q", "quit", "Quit"),
         Binding("r", "refresh", "Refresh"),
+        Binding("c", "config", "Config"),
         Binding("/", "focus_search", "Search"),
         Binding("space", "toggle_select", "Select"),
         Binding("a", "select_all", "Select all"),
@@ -268,6 +270,24 @@ class MirrorApp(App[None]):
 
     # ---------------------------------------------------------------- actions
     def action_refresh(self) -> None:
+        self.refresh_data()
+
+    def action_config(self) -> None:
+        self.push_screen(ConfigScreen(self.settings), self._on_config_saved)
+
+    def _on_config_saved(self, saved: bool | None) -> None:
+        if not saved:
+            return
+        reset_settings_cache()
+        try:
+            self.settings = get_settings()
+        except Exception as exc:
+            self._write_log(f"[red]Could not reload configuration:[/] {exc}")
+            self.notify(str(exc), title="Configuration reload failed", severity="error")
+            return
+        self.service = MirrorService(self.settings)
+        self._write_log("[green]Configuration saved and applied[/]")
+        self.notify("Configuration saved; API settings apply on next serve")
         self.refresh_data()
 
     def action_focus_search(self) -> None:

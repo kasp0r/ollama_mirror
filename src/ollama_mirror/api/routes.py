@@ -8,6 +8,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 
+from ..config import config_file_path
+from ..config_service import env_overrides
 from ..jobs import JobManager
 from ..models import Job, ModelQuery
 from ..service import MirrorService, parse_refs
@@ -32,11 +34,15 @@ async def status(service: MirrorService = Depends(get_service)) -> dict[str, Any
 @router.get("/config")
 async def config(service: MirrorService = Depends(get_service)) -> dict[str, Any]:
     settings = service.settings
+    path = config_file_path()
     return {
         "mirror_dir": str(settings.mirror_dir),
         "ollama_host": settings.ollama_host,
         "registry_url": settings.registry_url,
         "catalog_base_url": settings.catalog_base_url,
+        "config_file": str(path),
+        "config_file_exists": path.exists(),
+        "env_overrides": env_overrides(),
     }
 
 

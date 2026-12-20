@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import pytest
-from textual.widgets import DataTable
+from textual.widgets import DataTable, Input
 
 from ollama_mirror.catalog import OllamaCatalog
-from ollama_mirror.config import Settings
+from ollama_mirror.config import CONFIG_FILE_ENV, Settings
+from ollama_mirror.config_service import read_config_data
 from ollama_mirror.service import MirrorService
 from ollama_mirror.tui.app import MirrorApp
+from ollama_mirror.tui.config import ConfigScreen
 
 
 @pytest.mark.asyncio
@@ -24,3 +26,25 @@ async def test_tui_mounts(settings: Settings, monkeypatch: pytest.MonkeyPatch) -
         await pilot.pause()
         assert app.query_one("#models", DataTable).row_count == 0
         assert app.title == "Ollama Mirror"
+
+
+@pytest.mark.asyncio
+async def test_tui_config_save(
+    settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = tmp_path / "config.toml"
+    monkeypatch.setenv(CONFIG_FILE_ENV, str(config_path))
+    app = MirrorApp(settings)
+    async with app.run_test(size=(120, 50)) as pilot:
+        await pilot.pause()
+        await pilot.press("c")
+        await pilot.pause()
+        screen = app.screen
+        assert isinstance(screen, ConfigScreen)
+        new_mirror = tmp_path / "new-mirror"
+        screen.query_one("#cfg-mirror_dir", Input).value = str(new_mirror)
+        await pilot.click("#save")
+        await pilot.pause()
+        assert not isinstance(app.screen, ConfigScreen)
+        assert read_config_data(config_path)["mirror_dir"] == str(new_mirror)
+        assert app.settings.mirror_dir == new_mirror

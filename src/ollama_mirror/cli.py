@@ -16,7 +16,15 @@ from rich.table import Table
 
 from . import __version__
 from .catalog import OllamaCatalog
-from .config import Settings, get_settings
+from .config import Settings, config_file_path, get_settings
+from .config_service import (
+    ConfigError,
+    effective_values,
+    env_overrides,
+    read_config_data,
+    validate_settings,
+    write_config_data,
+)
 from .models import ModelQuery, ProgressEvent, TransferResult, utcnow
 from .service import MirrorService, parse_refs
 
@@ -28,9 +36,11 @@ app = typer.Typer(
 catalog_app = typer.Typer(help="Browse and cache the Ollama model catalog.", no_args_is_help=True)
 mirror_app = typer.Typer(help="Manage the local mirror.", no_args_is_help=True)
 daemon_app = typer.Typer(help="Interact with the Ollama daemon.", no_args_is_help=True)
+config_app = typer.Typer(help="View and validate persistent configuration.", no_args_is_help=True)
 app.add_typer(catalog_app, name="catalog")
 app.add_typer(mirror_app, name="mirror")
 app.add_typer(daemon_app, name="daemon")
+app.add_typer(config_app, name="config")
 
 console = Console()
 T = TypeVar("T")
@@ -48,7 +58,15 @@ def _run(awaitable: Coroutine[Any, Any, T]) -> T:
 
 
 def _settings() -> Settings:
-    settings = get_settings()
+    try:
+        settings = get_settings()
+    except Exception as exc:
+        console.print(f"[red]Invalid configuration:[/] {exc}")
+        console.print(
+            "Fix it with [bold]ollama-mirror config set/unset[/] or point "
+            "OLLAMA_MIRROR_CONFIG_FILE at a valid file."
+        )
+        raise typer.Exit(1) from exc
     settings.ensure_directories()
     return settings
 
@@ -102,9 +120,19 @@ def status() -> None:
 @app.command()
 def tui() -> None:
     """Launch the interactive terminal UI."""
+    from .config import IsolatedSettings
     from .tui.app import run_tui
 
-    run_tui(_settings())
+    try:
+        settings = _settings()
+    except typer.Exit:
+        settings = IsolatedSettings()
+        settings.ensure_directories()
+        console.print(
+            "[yellow]Starting with defaults so you can repair the configuration "
+            "in the TUI (press c).[/]"
+        )
+    run_tui(settings)
 
 
 @app.command()
@@ -124,6 +152,112 @@ def serve(
         port=port or settings.api_port,
         log_level=settings.log_level.lower(),
     )
+
+
+# -------------------------------------------------------------------- config
+@config_app.command("path")
+def config_path() -> None:
+    """Print the user configuration file path."""
+    path = config_file_path()
+    console.print(str(path))
+    console.print(f"exists: {path.exists()}")
+
+
+@config_app.command("show")
+def config_show(
+    file_only: bool = typer.Option(
+        False, "--file-only", help="Show only values stored in the config file."
+    ),
+) -> None:
+    """Show effective settings or the raw config file."""
+    path = config_file_path()
+    console.print(f"[bold]Config file:[/] {path}")
+    try:
+        if file_only:
+            data = read_config_data(path)
+            console.print_json(json.dumps(data, default=str))
+            return
+        settings = get_settings()
+        console.print_json(json.dumps(effective_values(settings), default=str))
+    except Exception as exc:
+        console.print(f"[red]Cannot load configuration:[/] {exc}")
+        raise typer.Exit(1) from exc
+    overrides = env_overrides()
+    if overrides:
+        console.print(f"[yellow]Environment overrides:[/] {', '.join(overrides)}")
+
+
+@config_app.command("set")
+def config_set(
+    pairs: list[str] = typer.Argument(
+        ..., help="Settings as KEY=VALUE pairs, e.g. max_concurrent_downloads=4"
+    ),
+) -> None:
+    """Set one or more values in the user config file."""
+    values: dict[str, str] = {}
+    for pair in pairs:
+        key, separator, value = pair.partition("=")
+        if not separator or not key:
+            raise typer.BadParameter(f"Expected KEY=VALUE, got {pair!r}")
+        values[key] = value
+    try:
+        path = write_config_data(values)
+    except ConfigError as exc:
+        console.print(f"[red]Invalid configuration:[/] {exc}")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]Saved[/] {path}")
+
+
+@config_app.command("unset")
+def config_unset(
+    keys: list[str] = typer.Argument(..., help="Setting names to remove."),
+) -> None:
+    """Remove values from the user config file."""
+    path = config_file_path()
+    try:
+        data = read_config_data(path)
+        for key in keys:
+            data.pop(key, None)
+        if data:
+            write_config_data(data, path=path, merge=False)
+        elif path.exists():
+            path.unlink()
+    except (ConfigError, OSError) as exc:
+        console.print(f"[red]Could not update configuration:[/] {exc}")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]Updated[/] {path}")
+
+
+@config_app.command("validate")
+def config_validate(
+    offline: bool = typer.Option(False, "--offline", help="Skip network connectivity checks."),
+    file_only: bool = typer.Option(
+        False, "--file-only", help="Validate values from the config file only."
+    ),
+) -> None:
+    """Validate configuration values and connectivity."""
+    try:
+        values = read_config_data() if file_only else effective_values(get_settings())
+        result = _run(validate_settings(values, check_network=not offline))
+    except Exception as exc:
+        console.print(f"[red]Invalid configuration:[/] {exc}")
+        raise typer.Exit(1) from exc
+
+    table = Table(title=f"Configuration: {result.path}")
+    table.add_column("Check")
+    table.add_column("Status")
+    table.add_column("Details")
+    for check in result.checks:
+        if check.ok:
+            status = "[green]OK[/]"
+        elif check.warning:
+            status = "[yellow]WARN[/]"
+        else:
+            status = "[red]FAIL[/]"
+        table.add_row(check.name, status, check.message)
+    console.print(table)
+    if not result.valid:
+        raise typer.Exit(1)
 
 
 # ------------------------------------------------------------------- catalog

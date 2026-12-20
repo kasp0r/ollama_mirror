@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from . import __version__
-from .config import Settings
+from .config import Settings, config_file_path
 from .models import (
     BackupMetadata,
     MirrorBlob,
@@ -309,12 +309,25 @@ class MirrorStore:
         """
         self.settings.ensure_directories()
         output = output.expanduser()
-        if output.exists() and not force:
-            raise MirrorError(f"Backup file {output} already exists (use force to overwrite)")
         if output.is_dir():
             raise MirrorError(f"Backup output {output} is a directory")
-        if _path_within(output, self.settings.mirror_dir):
-            raise MirrorError("Backup output must be outside the mirror directory")
+        protected_paths = {
+            self.settings.index_file.resolve(),
+            self.settings.index_lock_file.resolve(),
+            config_file_path().resolve(),
+        }
+        if output.resolve() in protected_paths:
+            raise MirrorError("Backup output must not overwrite mirror metadata or configuration")
+        if any(
+            _path_within(output, directory)
+            for directory in (
+                self.settings.blobs_dir,
+                self.settings.manifests_dir,
+                self.settings.cache_dir,
+                self.settings.locks_dir,
+            )
+        ):
+            raise MirrorError("Backup output must not be inside internal mirror directories")
 
         index = self._read_index()
         entries = self._select_entries(index, refs)

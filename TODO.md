@@ -103,6 +103,7 @@ catalog + tags refresh is resumable and does not hammer ollama.com.
 
 - [x] Catalog table with name/capability/size/date filters.
 - [x] Selection, mirror action, offline import action, tag modal, progress/log.
+- [x] Configuration pane with schema/path validation and connectivity checks.
 - [ ] Add a dedicated mirrored-models view with verify/remove actions.
 - [ ] Add a local daemon view (installed models, delete, pull online).
 - [ ] Add a job/progress panel with per-blob progress and cancel support.
@@ -127,6 +128,8 @@ model using only the TUI, including clear error messages when offline.
 - [ ] Add job cancellation (`DELETE /api/v1/jobs/{id}`).
 - [ ] Add request validation limits (max models per request, path safety).
 - [ ] Add authentication (API token), TLS guidance and CORS configuration.
+- [ ] Add a config write endpoint only if/when the API has authentication
+      (the TUI/CLI currently use `config_service` directly).
 - [ ] Add rate limiting and structured access logs.
 - [ ] Add pagination to catalog/mirror list responses.
 - [ ] Add `ETag`/cache headers for catalog responses.

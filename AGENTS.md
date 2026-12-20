@@ -20,7 +20,8 @@ A future MCP server should call the same service layer or the HTTP API.
 
 ```text
 src/ollama_mirror/
-  config.py          Settings (pydantic-settings, OLLAMA_MIRROR_* env vars)
+  config.py          Settings (env vars, .env, user TOML config)
+  config_service.py  Config file read/write, validation and connectivity checks
   models.py          Shared pydantic models and filter/job types
   references.py      Model reference parsing and validation
   registry.py        Ollama registry client (manifests + resumable blob downloads)
@@ -30,7 +31,7 @@ src/ollama_mirror/
   service.py         MirrorService - business logic shared by all front-ends
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
-  tui/               Textual UI (catalog, filters, tags, progress)
+  tui/               Textual UI (catalog, filters, tags, config pane, progress)
   mcp/               Reserved for the future MCP server
   cli.py             Typer CLI
 tests/               pytest suite (network is mocked with respx)
@@ -67,6 +68,8 @@ Run the tool:
 
 ```bash
 ollama-mirror status
+ollama-mirror config show
+ollama-mirror config validate
 ollama-mirror catalog refresh
 ollama-mirror mirror pull qwen3:4b
 ollama-mirror mirror import qwen3:4b
@@ -86,6 +89,9 @@ docker compose --profile cli run --rm cli mirror list
   loop.
 - **Pydantic at boundaries.** New API/service inputs and outputs should be
   pydantic models in `models.py` or `api/schemas.py`.
+- **Config precedence is explicit.** Constructor args > environment > `.env` >
+  user TOML (`OLLAMA_MIRROR_CONFIG_FILE`, default XDG config path) > defaults.
+  Write config through `config_service` so it is validated and atomic.
 - **Content-addressed storage.** Blobs are named `sha256-<hex>` and must be
   verified before being moved into place. Never trust a download without a
   digest check.
@@ -150,6 +156,7 @@ docker compose --profile cli run --rm cli mirror list
 | Variable | Default |
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `/mnt/8tb/backups/ollama_mirror` |
+| `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
