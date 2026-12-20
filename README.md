@@ -231,6 +231,8 @@ Omitting the model names copies the entire source mirror.
 ollama-mirror tui
 ```
 
+![Ollama Mirror terminal UI](docs/images/tui_screenshot.png)
+
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
 selected, `i` import selected into Ollama, `enter` view/mirror tags, `c`
 configuration, `r` refresh, `q` quit. Filters are available for name,
