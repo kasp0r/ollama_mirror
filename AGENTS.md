@@ -102,7 +102,8 @@ docker compose --profile cli run --rm cli mirror list
   Write config through `config_service` so it is validated and atomic.
 - **Content-addressed storage.** Blobs are named `sha256-<hex>` and must be
   verified before being moved into place. Never trust a download without a
-  digest check.
+  digest check. The mirror index stores each blob's digest and each manifest's
+  SHA-256; backup archives also carry a SHA-256/size inventory for every file.
 - **Atomic writes.** Write to a temporary file and use `os.replace`. The mirror
   index is protected by an `fcntl` lock in `MirrorStore._locked`.
 - **Resume safely.** Partial downloads use fixed `.part` files, per-blob advisory locks and HTTP Range

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import tarfile
 from pathlib import Path
 
@@ -33,11 +35,19 @@ async def test_backup_restore_and_copy(settings: Settings, tmp_path: Path) -> No
 
     with tarfile.open(archive) as tar:
         names = set(tar.getnames())
+        metadata = json.loads(tar.extractfile("backup.json").read())
+        inventory = {item["path"]: item for item in metadata["files"]}
+        index_bytes = tar.extractfile("index.json").read()
     assert "backup.json" in names
     assert "index.json" in names
     assert "manifests/registry.test/library/qwen3/4b.json" in names
     assert f"blobs/{blob_filename(digest(MODEL))}" in names
     assert not any("cache" in name or name.endswith(".part") for name in names)
+    assert inventory["index.json"]["size"] == len(index_bytes)
+    assert inventory["index.json"]["sha256"] == hashlib.sha256(index_bytes).hexdigest()
+    assert inventory[f"blobs/{blob_filename(digest(MODEL))}"]["sha256"] == digest(MODEL).removeprefix(
+        "sha256:"
+    )
 
     target_settings = settings.model_copy(update={"mirror_dir": tmp_path / "target"})
     target_settings.ensure_directories()
@@ -157,3 +167,25 @@ async def test_import_detects_corrupt_manifest(settings: Settings) -> None:
     async with OllamaClient(settings) as client:
         with pytest.raises(MirrorError, match="corrupt"):
             await source.import_model(ref, client, force=True)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_restore_detects_tampered_index(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    archive = tmp_path / "models.tar"
+    source.backup(archive, [ref])
+    tampered = tmp_path / "tampered-index.tar"
+
+    with tarfile.open(archive) as src, tarfile.open(tampered, "w") as dst:
+        for member in src.getmembers():
+            data = src.extractfile(member).read() if member.isfile() else b""
+            if member.name == "index.json":
+                data = data.replace(b'"qwen3"', b'"tampered"')
+                member.size = len(data)
+            dst.addfile(member, io.BytesIO(data) if member.isfile() else None)
+
+    target_settings = settings.model_copy(update={"mirror_dir": tmp_path / "target"})
+    target_settings.ensure_directories()
+    with pytest.raises(MirrorError, match=r"index\.json"):
+        MirrorStore(target_settings).restore(tampered)
