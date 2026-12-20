@@ -235,8 +235,9 @@ ollama-mirror tui
 
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
 the latest tag of selected models, `i` import selected into Ollama, `enter`
-open the tag picker, `P` (shift+p) mirror all tags for the selected model(s)
-after confirmation, `d` remove mirrored tags for the selected model(s), `c`
+open the tag picker, `l` select model families installed in the Ollama daemon,
+`P` (shift+p) mirror all tags for the selected model(s) after confirmation,
+`d` remove mirrored tags for the selected model(s), `c`
 configuration, `r` refresh, `q` quit. In the tag picker, `space` toggles
 individual tags, `a` selects all tags, `p` or `Enter` mirrors the selection,
 and `d` removes the selected/highlighted tag(s) from the mirror. All deletions

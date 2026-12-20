@@ -317,6 +317,7 @@ class MirrorApp(App[None]):
         Binding("/", "focus_search", "Search"),
         Binding("space", "toggle_select", "Select"),
         Binding("a", "select_all", "Select all"),
+        Binding("l", "select_local", "Ollama models"),
         Binding("p", "pull", "Mirror"),
         Binding("P", "mirror_all_tags", "All tags"),
         Binding("i", "import_models", "Import"),
@@ -551,6 +552,33 @@ class MirrorApp(App[None]):
     def action_clear_selection(self) -> None:
         self.selected.clear()
         self._render_table()
+
+    def action_select_local(self) -> None:
+        """Select all catalog model families installed in the Ollama daemon."""
+        catalog_names = {model.name for model in self.catalog}
+        local_names: set[str] = set()
+        for local in self.local:
+            base = local.name.partition(":")[0]
+            if base in catalog_names:
+                local_names.add(base)
+            elif base.startswith("library/"):
+                short = base.removeprefix("library/")
+                if short in catalog_names:
+                    local_names.add(short)
+        if not local_names:
+            self.notify(
+                "No Ollama-installed models found in the catalog",
+                severity="warning",
+            )
+            return
+        if local_names <= self.selected:
+            self.selected -= local_names
+            message = f"Deselected {len(local_names)} Ollama model(s)"
+        else:
+            self.selected |= local_names
+            message = f"Selected {len(local_names)} model(s) installed in Ollama"
+        self._render_table()
+        self.notify(message)
 
     def action_pull(self) -> None:
         names = self._target_models()

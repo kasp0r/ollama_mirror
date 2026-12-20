@@ -6,7 +6,7 @@ from textual.widgets import DataTable, Input, Static
 from ollama_mirror.catalog import OllamaCatalog
 from ollama_mirror.config import CONFIG_FILE_ENV, Settings
 from ollama_mirror.config_service import read_config_data
-from ollama_mirror.models import CatalogModel, MirrorModel, ModelTag
+from ollama_mirror.models import CatalogModel, LocalModel, MirrorModel, ModelTag
 from ollama_mirror.service import MirrorService
 from ollama_mirror.tui.app import ConfirmScreen, MirrorApp, TagScreen
 from ollama_mirror.tui.config import ConfigScreen
@@ -245,3 +245,34 @@ async def test_delete_shortcuts(settings: Settings, monkeypatch: pytest.MonkeyPa
         await pilot.pause()
         assert len(captured) == 2
         assert [ref.display_name for ref in captured[1]] == ["qwen3:4b"]
+
+
+@pytest.mark.asyncio
+async def test_select_ollama_models_shortcut(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
+        return [
+            CatalogModel(name="qwen3", description="test"),
+            CatalogModel(name="llama3", description="test"),
+            CatalogModel(name="mistral", description="test"),
+        ]
+
+    async def fake_local(self) -> list[LocalModel]:
+        return [
+            LocalModel(name="qwen3:4b"),
+            LocalModel(name="llama3:8b"),
+            LocalModel(name="some-user/custom:latest"),
+        ]
+
+    monkeypatch.setattr(OllamaCatalog, "get_models", fake_models)
+    monkeypatch.setattr(MirrorService, "daemon_models", fake_local)
+    app = MirrorApp(settings)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("l")
+        await pilot.pause()
+        assert app.selected == {"qwen3", "llama3"}
+        await pilot.press("l")
+        await pilot.pause()
+        assert app.selected == set()

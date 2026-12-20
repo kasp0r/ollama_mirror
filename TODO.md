@@ -105,6 +105,7 @@ catalog + tags refresh is resumable and does not hammer ollama.com.
 - [x] Selection, mirror action, offline import action, tag modal, progress/log.
 - [x] Multi-select tag picker with per-tag sizes, totals and mirrored status.
 - [x] Shift+P "mirror all tags" shortcut with size summary and confirmation.
+- [x] `l` shortcut to select/deselect catalog models installed in Ollama.
 - [x] Configuration pane with schema/path validation and connectivity checks.
 - [x] Delete mirrored models/tags from the TUI with confirmation.
 - [ ] Add a dedicated mirrored-models view with verify/remove actions.
