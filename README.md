@@ -235,7 +235,8 @@ ollama-mirror tui
 
 Key bindings: `/` search, `space` select, `a` select all filtered, `p` mirror
 the latest tag of selected models, `i` import selected into Ollama, `enter`
-open the tag picker, `c` configuration, `r` refresh, `q` quit. In the tag
+open the tag picker, `P` (shift+p) mirror all tags for the selected model(s)
+after confirmation, `c` configuration, `r` refresh, `q` quit. In the tag
 picker, `space` toggles individual tags, `a` selects all tags, and `p` or
 `Enter` mirrors the selection. The picker shows per-tag sizes, a running
 selected-size total, and whether a tag is already mirrored.

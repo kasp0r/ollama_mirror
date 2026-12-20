@@ -10,7 +10,7 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
+from textual.widgets import Button, DataTable, Footer, Header, Input, ProgressBar, RichLog, Select, Static
 
 from ..config import Settings, get_settings, reset_settings_cache
 from ..models import (
@@ -204,6 +204,38 @@ class TagScreen(ModalScreen[list[str] | None]):
         self.dismiss(None)
 
 
+class ConfirmScreen(ModalScreen[bool]):
+    """Small yes/no confirmation dialog."""
+
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
+        Binding("y", "yes", "Yes"),
+        Binding("n", "no", "No"),
+        Binding("escape", "no", "No"),
+    ]
+
+    def __init__(self, title: str, message: str) -> None:
+        super().__init__()
+        self.dialog_title = title
+        self.message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-dialog"):
+            yield Static(self.dialog_title, id="confirm-title")
+            yield Static(self.message, id="confirm-message")
+            with Horizontal(id="confirm-buttons"):
+                yield Button("Yes", id="yes", variant="error")
+                yield Button("No", id="no", variant="primary")
+
+    def action_yes(self) -> None:
+        self.dismiss(True)
+
+    def action_no(self) -> None:
+        self.dismiss(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "yes")
+
+
 class MirrorApp(App[None]):
     TITLE = "Ollama Mirror"
     SUB_TITLE = "Open model library mirror and offline restore"
@@ -224,6 +256,11 @@ class MirrorApp(App[None]):
     #tag-help { height: 1; color: $text-muted; }
     #tags-table { height: 1fr; }
     #tag-summary { height: 1; margin-top: 1; }
+    #confirm-dialog { width: 70%; height: auto; max-height: 80%; background: $surface; border: thick $warning; padding: 1; }
+    #confirm-title { text-style: bold; height: auto; }
+    #confirm-message { height: auto; margin: 1 0; }
+    #confirm-buttons { height: auto; }
+    #confirm-buttons Button { margin-right: 1; }
     .help { height: 1; color: $text-muted; }
     """
     BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
@@ -234,6 +271,7 @@ class MirrorApp(App[None]):
         Binding("space", "toggle_select", "Select"),
         Binding("a", "select_all", "Select all"),
         Binding("p", "pull", "Mirror"),
+        Binding("P", "mirror_all_tags", "All tags"),
         Binding("i", "import_models", "Import"),
         Binding("enter", "show_tags", "Tags"),
         Binding("escape", "clear_selection", "Clear"),
@@ -470,6 +508,61 @@ class MirrorApp(App[None]):
         names = self._target_models()
         if names:
             self.run_mirror(names)
+
+    def action_mirror_all_tags(self) -> None:
+        self.mirror_all_tags()
+
+    @work(exclusive=True, group="tag-fetch")
+    async def mirror_all_tags(self) -> None:
+        if self.busy:
+            self.notify("Another operation is running", severity="warning")
+            return
+        targets = self._target_models()
+        if not targets:
+            return
+        self.busy = True
+        try:
+            all_tags: list[str] = []
+            total_bytes = 0
+            unknown_sizes = 0
+            models_with_tags = 0
+            for index, name in enumerate(targets, start=1):
+                self._set_status(f"Loading tags for {name} ({index}/{len(targets)})…")
+                tags = await self.service.catalog_tags(name)
+                if not tags:
+                    continue
+                models_with_tags += 1
+                all_tags.extend(tag.name for tag in tags)
+                total_bytes += sum(tag.size_bytes or 0 for tag in tags)
+                unknown_sizes += sum(1 for tag in tags if not tag.size_bytes)
+            all_tags = list(dict.fromkeys(all_tags))
+            if not all_tags:
+                self.notify("No tags found for the selected model(s)", severity="warning")
+                return
+            if unknown_sizes and total_bytes:
+                size_text = f"~{format_bytes(total_bytes)} + {unknown_sizes} unknown size(s)"
+            elif unknown_sizes:
+                size_text = f"unknown ({unknown_sizes} tag(s) without size metadata)"
+            else:
+                size_text = format_bytes(total_bytes)
+            message = (
+                f"{len(all_tags)} tags across {models_with_tags} model(s)\n"
+                f"Combined tag size: {size_text}\n\n"
+                "This may download a large amount of data. Continue?"
+            )
+            self.push_screen(
+                ConfirmScreen("Mirror all tags?", message),
+                lambda confirmed: self._mirror_all_confirmed(confirmed, all_tags),
+            )
+        except Exception as exc:
+            self._write_log(f"[red]Failed to load tags:[/] {exc}")
+            self.notify(str(exc), title="Mirror all tags failed", severity="error")
+        finally:
+            self.busy = False
+
+    def _mirror_all_confirmed(self, confirmed: bool | None, tag_names: list[str]) -> None:
+        if confirmed:
+            self.run_mirror(tag_names)
 
     def action_import_models(self) -> None:
         targets = self._target_models()

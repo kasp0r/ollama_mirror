@@ -8,7 +8,7 @@ from ollama_mirror.config import CONFIG_FILE_ENV, Settings
 from ollama_mirror.config_service import read_config_data
 from ollama_mirror.models import CatalogModel, ModelTag
 from ollama_mirror.service import MirrorService
-from ollama_mirror.tui.app import MirrorApp, TagScreen
+from ollama_mirror.tui.app import ConfirmScreen, MirrorApp, TagScreen
 from ollama_mirror.tui.config import ConfigScreen
 
 
@@ -137,3 +137,55 @@ async def test_tag_picker_multi_select(settings: Settings, monkeypatch: pytest.M
         await pilot.pause()
         assert captured[-1] == ["qwen3:4b", "qwen3:8b"]
         assert tag_requests == ["qwen3", "qwen3"]
+
+
+@pytest.mark.asyncio
+async def test_mirror_all_tags_shortcut(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
+        return [CatalogModel(name="qwen3", description="test")]
+
+    async def fake_tags(self, name: str, refresh: bool = False) -> list[ModelTag]:
+        return [
+            ModelTag(
+                name="qwen3:4b",
+                model="qwen3",
+                tag="4b",
+                size_bytes=2_500_000_000,
+            ),
+            ModelTag(
+                name="qwen3:8b",
+                model="qwen3",
+                tag="8b",
+                size_bytes=5_200_000_000,
+            ),
+        ]
+
+    monkeypatch.setattr(OllamaCatalog, "get_models", fake_models)
+    monkeypatch.setattr(OllamaCatalog, "get_tags", fake_tags)
+    app = MirrorApp(settings)
+    captured: list[list[str]] = []
+    app.run_mirror = captured.append  # type: ignore[method-assign]
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await pilot.press("P")
+        for _ in range(10):
+            await pilot.pause()
+            if isinstance(app.screen, ConfirmScreen):
+                break
+        assert isinstance(app.screen, ConfirmScreen)
+        assert "2 tags" in app.screen.message
+        assert "7.7 GB" in app.screen.message
+
+        await pilot.press("n")
+        await pilot.pause()
+        assert captured == []
+
+        await pilot.press("P")
+        for _ in range(10):
+            await pilot.pause()
+            if isinstance(app.screen, ConfirmScreen):
+                break
+        assert isinstance(app.screen, ConfirmScreen)
+        await pilot.press("y")
+        await pilot.pause()
+        assert captured == [["qwen3:4b", "qwen3:8b"]]
