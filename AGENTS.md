@@ -34,11 +34,14 @@ src/ollama_mirror/
   mirror.py          Content-addressed mirror store, verification, offline import
                      (stats include disk used/free and mirror blob usage)
   catalog.py         Ollama library scraper/cache and catalog filtering
+                     (cloud tags are excluded unless include_cloud is set)
   service.py         MirrorService - business logic shared by all front-ends
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
-  tui/               Textual UI (catalog, filters, multi-tag picker, config,
-                     storage usage, deletion, progress)
+  tui/               Textual UI (tree explorer with lazy-loaded tag leaves,
+                     color/status markers, size-aware mirror confirmation,
+                     command-palette backup/restore, config, storage,
+                     deletion, progress)
   mcp/               Reserved for the future MCP server
   cli.py             Typer CLI
 tests/               pytest suite (network is mocked with respx)
@@ -169,6 +172,7 @@ docker compose --profile cli run --rm cli mirror list
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `./data/ollama_mirror` |
 | `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
+| `OLLAMA_MIRROR_INCLUDE_CLOUD` | `false` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |

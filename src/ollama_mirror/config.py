@@ -50,6 +50,7 @@ class Settings(BaseSettings):
 
     mirror_dir: Path = Field(default=DEFAULT_MIRROR_DIR)
     ollama_models_dir: Path | None = None
+    include_cloud: bool = False
     ollama_host: str = Field(default="http://127.0.0.1:11434", min_length=1)
     registry_url: str = Field(default="https://registry.ollama.ai", min_length=1)
     catalog_base_url: str = Field(default="https://ollama.com", min_length=1)

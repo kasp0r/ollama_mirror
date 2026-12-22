@@ -21,7 +21,14 @@ from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
 from .config import Settings
-from .models import CatalogModel, LocalModel, MirrorModel, ModelQuery, ModelTag, utcnow
+from .models import (
+    CatalogModel,
+    LocalModel,
+    MirrorModel,
+    ModelQuery,
+    ModelTag,
+    utcnow,
+)
 
 USER_AGENT = "Mozilla/5.0 (compatible; ollama-mirror/0.1; +https://ollama.com)"
 KNOWN_CAPABILITIES = {
@@ -418,10 +425,15 @@ class OllamaCatalog:
                 model.updated_at is None or model.updated_at > query.updated_before
             ):
                 continue
+            candidate_tags = model.tags
+            if not query.include_cloud and model.tags:
+                candidate_tags = [tag for tag in model.tags if not tag.is_cloud]
+                if not candidate_tags:
+                    continue
             if query.min_size_bytes is not None or query.max_size_bytes is not None:
                 low = query.min_size_bytes if query.min_size_bytes is not None else 0
                 high = query.max_size_bytes if query.max_size_bytes is not None else (1 << 62)
-                sizes = [tag.size_bytes for tag in model.tags if tag.size_bytes]
+                sizes = [tag.size_bytes for tag in candidate_tags if tag.size_bytes]
                 if not sizes:
                     # Fall back to the parameter sizes shown on the library
                     # card.  Unknown sizes cannot satisfy a size filter;

@@ -104,14 +104,23 @@ catalog + tags refresh is resumable and does not hammer ollama.com.
 
 - [x] Catalog table with name/capability/size/date filters.
 - [x] Selection, mirror action, offline import action, tag modal, progress/log.
-- [x] Multi-select tag picker with per-tag sizes, totals and mirrored status.
+- [x] Tree-based model/tag explorer with lazy-loaded tags, color markers and
+      selection of individual tags.
+- [x] Hide cloud tags by default (`include_cloud`, TUI `C` toggle).
+- [x] Use `m` for mirroring, with a confirmation showing tag/model counts and
+      estimated download size before any data is transferred.
+- [x] Add Backup/Restore mirror operations to the Ctrl+P command palette.
+- [ ] Improve the TUI workflow for single-model and multi-tag mirroring
+      (clearer mode selection, review-before-download, queue summary).
+- [ ] Consider an optional flat table view for users who prefer columns.
 - [x] Shift+P "mirror all tags" shortcut with size summary and confirmation.
 - [x] `l` shortcut to select/deselect catalog models installed in Ollama.
 - [x] Configuration pane with schema/path validation and connectivity checks.
 - [x] Delete mirrored models/tags from the TUI with confirmation.
 - [ ] Add a dedicated mirrored-models view with verify/remove actions.
 - [ ] Add a local daemon view (installed models, delete, pull online).
-- [ ] Add a job/progress panel with per-blob progress and cancel support.
+- [ ] Add a job/progress panel with per-blob progress, estimated time
+      remaining and cancel support.
 - [ ] Add confirmation dialogs for destructive actions.
 - [ ] Add keyboard-driven sort and column visibility toggles.
 - [ ] Add disk usage and daemon connectivity indicators to the header/footer.
@@ -132,7 +141,8 @@ model using only the TUI, including clear error messages when offline.
 - [ ] Persist job history (SQLite) across restarts.
 - [ ] Add job cancellation (`DELETE /api/v1/jobs/{id}`).
 - [ ] Add request validation limits (max models per request, path safety).
-- [ ] Add authentication (API token), TLS guidance and CORS configuration.
+- [ ] Add generated API authentication keys (CLI generation, hashed storage,
+      Bearer auth, rotation), plus TLS guidance and CORS configuration.
 - [ ] Add a config write endpoint only if/when the API has authentication
       (the TUI/CLI currently use `config_service` directly).
 - [ ] Add rate limiting and structured access logs.
@@ -140,7 +150,13 @@ model using only the TUI, including clear error messages when offline.
 - [ ] Add `ETag`/cache headers for catalog responses.
 - [ ] Add authenticated streaming backup/restore endpoints with size limits
       (the CLI intentionally keeps filesystem paths local to the caller).
-- [ ] Add an async task queue option for multi-process deployments.
+- [ ] Decide whether mirroring should use the existing `Job` abstraction or a
+      dedicated persistent queue. Requirements: queued models/tags,
+      configurable concurrency, priorities, pause/resume/cancel, per-item
+      status and recovery after restart.
+- [ ] Add estimated time remaining to all job types (download, upload,
+      verify, backup/restore, import), with sensible handling of unknown
+      totals and changing throughput.
 - [ ] Write API integration tests (TestClient + mocked registry/daemon).
 - [ ] Document API versioning policy (`/api/v1`).
 
@@ -210,7 +226,15 @@ model, check progress, and import it offline.
 4. **Storage layout:** Keep the current Ollama-compatible layout, or add a
    SQLite/blob-store abstraction to support S3 and other backends?
 5. **Remote API security:** What is the minimum acceptable auth for LAN use?
+   Should generated API keys be required by default even on localhost, and
+   how should key storage, rotation and multiple clients work?
 6. **Windows support:** Is `fcntl` locking acceptable (Linux-first), or should
    we abstract locking behind a cross-platform implementation?
 7. **Catalog source:** Should we rely on scraping, or maintain a community
    metadata repository to reduce breakage and improve release metadata?
+
+8. **Mirroring queue:** Should queued downloads be a first-class persistent
+   queue or a set of `Job` records? What ordering, priority and recovery
+   semantics do users expect?
+9. **ETA accuracy:** Should ETAs be based on bytes, files, or a weighted mix?
+   How should unknown sizes and variable network/disk throughput be surfaced?

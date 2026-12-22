@@ -305,6 +305,9 @@ def catalog_list(
     sort_by: str = typer.Option("name", "--sort", help="name, updated, size or pulls"),
     descending: bool = typer.Option(False, "--desc"),
     limit: int = typer.Option(100, "--limit", min=1),
+    include_cloud: bool | None = typer.Option(
+        None, "--include-cloud/--no-include-cloud", help="Include cloud-tagged models/tags."
+    ),
 ) -> None:
     """List catalog models with filters."""
     settings = _settings()
@@ -319,6 +322,7 @@ def catalog_list(
         sort_by=sort_by,
         descending=descending,
         limit=limit,
+        include_cloud=settings.include_cloud if include_cloud is None else include_cloud,
     )
     models = _run(MirrorService(settings).catalog_models(query))
     table = Table(title=f"Ollama models ({len(models)})")
