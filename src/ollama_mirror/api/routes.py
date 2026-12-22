@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from ..config import config_file_path
 from ..config_service import env_overrides
 from ..jobs import JobManager
-from ..models import Job, ModelQuery
+from ..models import Job, ModelQuery, is_cloud_tag_name
 from ..service import MirrorService, parse_refs
 from .schemas import ModelOperationRequest, RemoveResponse, VerifyRequest
 
@@ -57,6 +57,7 @@ async def catalog_models(
     updated_before: datetime | None = None,
     only_mirrored: bool = False,
     only_local: bool = False,
+    include_cloud: bool | None = None,
     sort_by: str = "name",
     descending: bool = False,
     limit: int | None = Query(default=None, ge=1, le=1000),
@@ -76,6 +77,7 @@ async def catalog_models(
         updated_before=updated_before,
         only_mirrored=only_mirrored,
         only_local=only_local,
+        include_cloud=service.settings.include_cloud if include_cloud is None else include_cloud,
         sort_by=sort_by,
         descending=descending,
         limit=limit,
@@ -89,9 +91,12 @@ async def catalog_models(
 async def catalog_tags(
     name: str,
     refresh: bool = False,
+    include_cloud: bool | None = None,
     service: MirrorService = Depends(get_service),
 ) -> list[dict[str, Any]]:
     tags = await service.catalog_tags(name, refresh=refresh)
+    if not (service.settings.include_cloud if include_cloud is None else include_cloud):
+        tags = [tag for tag in tags if not is_cloud_tag_name(tag.tag)]
     return [tag.model_dump(mode="json") for tag in tags]
 
 

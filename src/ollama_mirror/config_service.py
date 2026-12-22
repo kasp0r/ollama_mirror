@@ -53,6 +53,7 @@ class ConfigValidation(BaseModel):
 EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("mirror_dir", "Mirror directory"),
     ("ollama_models_dir", "Ollama models directory (optional, for disk usage)"),
+    ("include_cloud", "Include :cloud / *-cloud tags"),
     ("ollama_host", "Ollama daemon URL"),
     ("registry_url", "Registry URL"),
     ("catalog_base_url", "Catalog URL"),

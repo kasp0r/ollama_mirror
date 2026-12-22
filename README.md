@@ -16,8 +16,11 @@ Change it to a location suitable for your system.
 
 ## Features
 
-- Browse the open model catalog with filters for name, capability/type,
-  size and release/update date.
+- Browse the open model catalog in a tree (model families with lazy-loaded
+  tag leaves) with filters for name, capability/type, size and update date.
+- See mirrored and Ollama-installed models at a glance with color markers and
+  `✓` indicators. Cloud tags (`cloud`, `*-cloud`) are hidden by default and
+  can be toggled with `C`.
 - Mirror models directly from the Ollama registry (the daemon is not required
   and models are not duplicated in its storage).
 - Content-addressed, deduplicated storage with resumable downloads and
@@ -27,6 +30,11 @@ Change it to a location suitable for your system.
 - Back up models to portable archives, restore them on another machine, or
   copy/load them directly from another mirror directory (for example a USB
   disk or network share).
+- Review every mirror operation before it starts: the TUI shows the number
+  of tags/models and estimated download size, with unknown sizes reported
+  honestly.
+- Use the TUI command palette (`Ctrl+P`) for backup, restore, mirror-all-tags
+  and cloud visibility.
 - Interactive Textual TUI, scriptable CLI, and a FastAPI service with
   background jobs/WebSocket progress for future MCP integration.
 
@@ -72,9 +80,9 @@ ollama run qwen3:4b
 
 A container image and Compose setup are provided. The image is Linux-first and
 uses host networking so it can reach an Ollama daemon bound to the host's
-`127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`, and the writable config file
-is stored at `/data/config.toml` so TUI configuration survives container
-restarts.
+`127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`, and the
+writable config file is stored at `/data/config.toml` so TUI configuration
+survives container restarts.
 
 ```bash
 # Build the image
@@ -233,57 +241,60 @@ ollama-mirror tui
 
 ![Ollama Mirror terminal UI](docs/images/tui_screenshot.png)
 
-The TUI has a **model-family table** and a **tag picker**. Selections persist
-while you filter, so you can search for several models, select them, and then
-mirror them together.
+The TUI uses a **tree** for model exploration:
+
+- Top-level nodes are model families (`qwen3`, `llama3.1`, …).
+- Expanding a family loads its tags as leaves (`4b`, `8b`, `latest`, …).
+- Mirrored families/tags are shown in **green**, models installed in the
+  Ollama daemon are shown in **cyan**, and selected nodes have a yellow `●`.
+  Each row also has explicit `✓` markers, so status is visible without relying
+  on color alone. Model rows show mirrored/Ollama tag summaries.
+- Tags are loaded on demand and cached; mirrored/local tags are shown even
+  when the full catalog tag list has not been fetched.
 
 ### Main screen
 
 | Key | Action |
 |-----|--------|
+| `Up` / `Down` | Move through the tree |
+| `Right` / `Enter` | Expand the highlighted model family |
+| `Left` | Collapse the family, or move to the parent node |
 | `/` | Focus the name/description filter |
-| `Space` | Select/deselect the highlighted model family |
-| `a` | Select/deselect all model families matching the current filter |
-| `l` | Select/deselect model families with at least one tag installed in the Ollama daemon |
-| `p` | Mirror the `latest` tag of selected model families (or the highlighted family) |
-| `P` (Shift+P) | Mirror **all tags** of selected/current model families, with a size summary and confirmation |
-| `Enter` | Open the tag picker for the highlighted model family |
-| `i` | Import selected/current mirrored models into the Ollama daemon (works offline) |
-| `d` | Remove mirrored tags for selected/current model families (confirmation required) |
+| `Space` | Select/deselect the highlighted model family or tag |
+| `a` | Select/deselect all filtered model families |
+| `l` | Select/deselect model families with at least one tag installed in Ollama |
+| `C` (Shift+C) | Show/hide cloud-tagged models and tags (hidden by default) |
+| `m` | Mirror the selected tag(s); if none are selected, mirror `latest` for selected families or the highlighted tag |
+| `P` (Shift+P) | Mirror **all tags** of selected/current model families |
+| `Enter` on a tag | Toggle selection of that tag |
+| `i` | Import selected mirrored tags, or all mirrored tags for selected/current families (works offline) |
+| `d` | Delete selected mirrored tags, or all mirrored tags for selected/current families (confirmation required) |
 | `c` | Open the configuration pane |
-| `r` | Refresh catalog, mirror, and daemon information |
+| `r` | Refresh catalog, mirror and daemon information (reloads expanded tags) |
+| `Ctrl+P` | Open the command palette (backup, restore, mirror all tags, cloud toggle) |
 | `Esc` | Clear the current selection |
 | `q` | Quit |
 
-`l` selects model **families**, not exact installed versions. Use the tag
-picker or CLI when you need a specific version.
+`l` selects model **families**, not exact installed versions. Expand a family
+or use the CLI when you need a specific version.
 
-### Tag picker
-
-| Key | Action |
-|-----|--------|
-| `Space` | Toggle the highlighted tag |
-| `a` | Select/deselect all tags |
-| `Enter` or `p` | Mirror selected tags; if none are selected, mirror the highlighted tag |
-| `d` | Remove selected/highlighted tags from the mirror (confirmation required) |
-| `Esc` | Close the picker |
-
-The picker shows per-tag size, context, quantization, update information and
-whether the tag is already mirrored. It also shows the selected tag count and
-combined size, including a note when some sizes are unknown.
+Every mirror operation opens a confirmation dialog showing how many tags and
+model families will be downloaded and the estimated size. Press `y` to proceed
+or `n`/`Esc` to cancel. Tag metadata may be fetched to calculate the estimate;
+unknown sizes are reported rather than guessed.
 
 ### Common workflows
 
-**Mirror specific versions of a model**
+**Mirror a specific tag**
 
-1. Press `/`, search for the model, then press `Enter`.
-2. In the tag picker, press `Space` on the tags you want.
-3. Press `Enter` or `p` to mirror them.
+1. Expand a model family with `Right` or `Enter`.
+2. Highlight a tag and press `m` (or select tags with `Space` first).
+3. Review the tag count and estimated size, then press `y` to confirm.
 
-**Mirror only `latest` for several models**
+**Mirror `latest` for several models**
 
 1. Select model families with `Space` (or `a` for all filtered models).
-2. Press `p`.
+2. Press `m`, review the summary, and press `y` to confirm.
 
 **Mirror every version of a model family**
 
@@ -294,31 +305,56 @@ combined size, including a note when some sizes are unknown.
 
 **Mirror models already installed in Ollama**
 
-1. Press `l` to select catalog families that have at least one installed tag.
-2. Use `p`, `P`, or the tag picker to choose what to mirror.
+1. Press `l` to select catalog families with at least one installed tag.
+2. Use `m`, `P`, or expand a family and select individual tags.
 
 **Restore mirrored models into Ollama while offline**
 
-1. Select the model family (or leave it highlighted).
-2. Press `i`. All mirrored tags for that family are imported through the
-   Ollama HTTP API.
+1. Select the model family or the desired tag(s).
+2. Press `i`. All mirrored tags for the selection are imported through the
+   Ollama HTTP API. Selecting a family imports all of its mirrored tags.
 
 **Remove models from the mirror**
 
-- Press `d` on the main screen to remove all mirrored tags for the selected
-  family/families.
-- Press `d` in the tag picker to remove only the selected/highlighted tags.
+- Press `d` on a model family to remove all of its mirrored tags.
+- Press `d` on a tag to remove only that tag from the mirror.
+- If you have selected tags with `Space`, `d` removes those selected tags.
 
 All deletions require confirmation and only affect the mirror; they never
 remove models from the Ollama daemon. Blobs still referenced by another
 mirrored tag are kept.
 
+### Command palette (Ctrl+P)
+
+The command palette includes:
+
+- **Backup mirror** — prompts for an archive path (by default a timestamped
+  `.tar` in the current directory) and writes a portable backup.
+- **Restore mirror** — prompts for a backup archive and restores it into the
+  mirror, then refreshes the tree.
+- **Mirror all tags** — same as `P` for the current/selected model families.
+- **Toggle cloud tags** — same as `C`.
+
+Backup and restore run as background operations with progress and log output.
+The archive must not overwrite mirror metadata or live inside internal mirror
+directories. Restore validates archive paths and checksums; it does not load
+models into Ollama unless you subsequently press `i`.
+
 ### Filters, storage, offline use and configuration
 
 - Filter model families by name/description, capability, size and update date.
-  Exact sizes and tag details are loaded on demand and cached.
+  Mirrored families are listed first, followed by models installed in Ollama.
+- Exact sizes and tag details are loaded on demand and cached.
+- Cloud tags (`cloud`, `*-cloud`) are hidden by default so a mirror focuses on
+  locally runnable open models. Press `C` to show them. Mixed families stay
+  visible for their non-cloud tags; cloud-only families disappear when their
+  tags are known. Hiding cloud also clears any selection of now-invisible
+  cloud-only families or tags, so a hidden model is never mirrored/imported
+  by accident.
 - The storage lines show used/available space on the mirror disk and the
   Ollama models disk, plus space consumed by mirrored models.
+- The selection line shows selected model/tag counts and, where known, the
+  combined download size.
 - The TUI uses cached catalog/tag data and the mirror when offline. Tag details
   that were never cached require network access once.
 - Set `ollama_models_dir` (or `OLLAMA_MODELS`) when the Ollama model store is
@@ -381,6 +417,7 @@ Example `config.toml`:
 ```toml
 mirror_dir = "/path/to/ollama_mirror"
 ollama_host = "http://127.0.0.1:11434"
+include_cloud = false
 max_concurrent_downloads = 4
 api_host = "127.0.0.1"
 api_port = 8765
@@ -395,6 +432,7 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 |----------|---------|
 | `OLLAMA_MIRROR_MIRROR_DIR` | `./data/ollama_mirror` |
 | `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
+| `OLLAMA_MIRROR_INCLUDE_CLOUD` | `false` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
 | `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |

@@ -14,7 +14,13 @@ from ollama_mirror.catalog import (
     parse_size_text,
 )
 from ollama_mirror.config import Settings
-from ollama_mirror.models import CatalogModel, ModelQuery, ModelTag, utcnow
+from ollama_mirror.models import (
+    CatalogModel,
+    ModelQuery,
+    ModelTag,
+    is_cloud_tag_name,
+    utcnow,
+)
 
 
 def test_parse_library(settings: Settings, fixtures_dir) -> None:
@@ -100,3 +106,46 @@ async def test_stale_catalog_cache_is_used_offline(settings) -> None:
     )
     models = await OllamaCatalog(settings).get_models()
     assert [model.name for model in models] == ["cached-model"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("cloud", True),
+        ("20b-cloud", True),
+        ("qwen3:cloud", True),
+        ("qwen3:CLOUD", True),
+        ("qwen3:4b", False),
+        ("cloudy", False),
+        ("qwen3:4b-cloud-extra", False),
+    ],
+)
+def test_is_cloud_tag_name(value: str, expected: bool) -> None:
+    assert is_cloud_tag_name(value) is expected
+
+
+def test_cloud_only_models_are_filtered_by_default(settings: Settings) -> None:
+    models = [
+        CatalogModel(
+            name="mixed",
+            tags=[
+                ModelTag(name="mixed:4b", model="mixed", tag="4b", size_bytes=4_000_000_000),
+                ModelTag(name="mixed:cloud", model="mixed", tag="cloud"),
+            ],
+        ),
+        CatalogModel(
+            name="cloud-only",
+            tags=[ModelTag(name="cloud-only:cloud", model="cloud-only", tag="cloud")],
+        ),
+        CatalogModel(name="no-tags-yet"),
+    ]
+    catalog = OllamaCatalog(settings)
+    assert [m.name for m in catalog.filter_models(models, ModelQuery())] == [
+        "mixed",
+        "no-tags-yet",
+    ]
+    assert {m.name for m in catalog.filter_models(models, ModelQuery(include_cloud=True))} == {
+        "cloud-only",
+        "mixed",
+        "no-tags-yet",
+    }

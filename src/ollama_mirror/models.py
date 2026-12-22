@@ -13,6 +13,12 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def is_cloud_tag_name(value: str) -> bool:
+    """Return True for Ollama cloud tags such as ``cloud`` or ``20b-cloud``."""
+    tag = value.rsplit(":", 1)[-1].strip().lower()
+    return tag == "cloud" or tag.endswith("-cloud")
+
+
 class ModelTag(BaseModel):
     """A single tag of a model in the Ollama library."""
 
@@ -29,6 +35,10 @@ class ModelTag(BaseModel):
     input_types: list[str] = Field(default_factory=list)
     updated_at: datetime | None = None
     updated_text: str | None = None
+
+    @property
+    def is_cloud(self) -> bool:
+        return is_cloud_tag_name(self.tag)
 
 
 class CatalogModel(BaseModel):
@@ -190,6 +200,7 @@ class ModelQuery(BaseModel):
     updated_before: datetime | None = None
     only_mirrored: bool = False
     only_local: bool = False
+    include_cloud: bool = False
     sort_by: Literal["name", "updated", "size", "pulls"] = "name"
     descending: bool = False
     limit: int | None = Field(default=None, ge=1)
