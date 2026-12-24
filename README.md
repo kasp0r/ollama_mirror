@@ -118,6 +118,11 @@ ollama-mirror mirror verify
 # Later, even without internet, load a model into Ollama
 ollama-mirror mirror import qwen3:4b
 ollama run qwen3:4b
+
+# Start the HTTP API and authenticated WebUI
+ollama-mirror serve
+# WebUI: http://127.0.0.1:8765/webui
+# The first admin key is printed once in the service log.
 ```
 
 ## Multiple Ollama deployments
@@ -150,15 +155,16 @@ Imports and daemon pulls return a result for every target/model pair. A failed
 or offline deployment does not stop operations against the other targets, and
 the CLI exits nonzero if any target fails. Without `--target`, operations use
 only `default`. The TUI currently displays and imports into the default
-deployment; target selection is available through the CLI and HTTP API.
+deployment; target selection is available through the WebUI, CLI and HTTP API.
 
 ## Docker
 
 A container image and Compose setup are provided. The image is Linux-first and
 uses host networking so it can reach an Ollama daemon bound to the host's
 `127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`, and the
-writable config file is stored at `/data/config.toml` so TUI configuration
-survives container restarts.
+writable config file is stored at `/data/config.toml` so configuration
+survives container restarts. WebUI credentials, sessions and audit history are
+persisted separately in `/data/state/webui.sqlite3` on the same volume.
 
 ```bash
 # Build the image
@@ -182,9 +188,10 @@ docker compose --profile cli run --rm cli mirror import qwen3:4b
 `OLLAMA_MIRROR_HOST_DIR` defaults to `./data/ollama_mirror`. Create that
 directory before starting the container and set
 `OLLAMA_MIRROR_UID`/`OLLAMA_MIRROR_GID` to its owner (`id -u`, `id -g`) so the
-container can write to it. The API has no authentication; the
-Compose file binds it to localhost. Do not expose it on a public interface
-without adding authentication and TLS.
+container can write to it. The WebUI requires an admin login, but the legacy
+API routes have no authentication; the Compose file binds the combined service
+to localhost. Do not expose it on a public interface without protecting both
+with authentication and TLS.
 
 Without Compose:
 
@@ -230,7 +237,7 @@ There are three related but distinct operations:
 |---------|---------|
 | `mirror backup` / `mirror restore` | Write a portable archive, then import it into another mirror. |
 | `mirror copy --from DIR` | Copy models from another mirror directory into your local mirror. |
-| `mirror import` | Load a model from a mirror into the Ollama daemon. |
+| `mirror import` | Load a model from a mirror into one or more Ollama daemons. |
 
 ### Backup a mirror or selected models
 
@@ -529,9 +536,11 @@ curl 'http://127.0.0.1:8765/api/v1/daemon/models?target=office'
 ```
 
 Long-running calls return a job. Poll `GET /api/v1/jobs/{id}` or connect to
-`WS /api/v1/jobs/{id}/events` for progress. Multi-target import/pull job
-results contain per-target statuses and errors. The service is unauthenticated
-and binds to localhost by default; add authentication/TLS before exposing it.
+`WS /api/v1/jobs/{id}/events` for progress. Jobs expose aggregate
+`completed_bytes`, `total_bytes`, `bytes_per_second` and `eta_seconds` when
+byte totals are known. Multi-target import/pull results contain per-target
+statuses and errors. The legacy API routes are unauthenticated and bind to
+localhost by default; add authentication/TLS before exposing them.
 
 ## Configuration
 
