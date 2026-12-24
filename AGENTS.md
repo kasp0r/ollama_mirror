@@ -22,12 +22,13 @@ primary use cases:
 Ollama Mirror is not an OCI registry. It restores through each target's Ollama
 HTTP API and never writes directly to daemon model directories.
 
-It is a Python 3.11+ project with three front-ends over one service layer:
+It is a Python 3.11+ project with four front-ends over one service layer:
 
 1. A Textual TUI (`ollama-mirror tui`)
 2. A Typer CLI (`ollama-mirror ...`)
 3. A FastAPI service (`ollama-mirror serve`) that can restore the central
    mirror into multiple named Ollama deployments.
+4. An authenticated WebUI served by that same FastAPI process at `/webui`.
 
 The TUI currently operates on the `default` deployment. The CLI and API can
 select one or more named targets; an offline target must not block the others.
@@ -52,6 +53,8 @@ src/ollama_mirror/
                      resolves named Ollama targets and isolates target failures
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
+  webui/             Session-protected WebUI API, SQLite credentials/sessions/
+                     audit log, merged tree read model, local HTML/CSS/JS assets
   tui/               Textual UI (tree explorer with lazy-loaded tag leaves,
                      color/status markers, size-aware mirror confirmation,
                      command-palette backup/restore, config, storage,
@@ -151,6 +154,7 @@ docker compose --profile cli run --rm cli mirror list
   manifests/<registry>/<namespace>/<model>/<tag>.json
   cache/catalog.json
   cache/tags/<model>.json
+  state/webui.sqlite3
 ```
 
 ## Adding a feature
@@ -165,7 +169,12 @@ docker compose --profile cli run --rm cli mirror list
 
 - OpenAPI is available at `/docs` and `/openapi.json` when the API is running.
 - Long-running operations return a `Job`; poll `GET /api/v1/jobs/{id}` or use
-  the WebSocket `WS /api/v1/jobs/{id}/events`.
+  the WebSocket `WS /api/v1/jobs/{id}/events`. Jobs aggregate per-blob bytes
+  and expose smoothed bandwidth/ETA when totals are known.
+- The WebUI uses separate `/api/v1/webui` routes with an SQLite-backed admin
+  login, `HttpOnly`/`SameSite=Strict` sessions and CSRF-protected mutations.
+  Legacy `/api/v1` routes remain unauthenticated; do not mistake WebUI auth for
+  authentication of the whole API.
 - The planned MCP tools are listed in `src/ollama_mirror/mcp/__init__.py`.
 
 ## Security and safety
@@ -180,6 +189,12 @@ docker compose --profile cli run --rm cli mirror list
 - The API currently has no authentication; bind it to localhost unless you add
   auth and TLS. This applies inside containers too: do not publish an
   unauthenticated API on a public interface.
+- The WebUI has its own authenticated/audited API, but this does not protect
+  legacy API routes. If exposing either on a LAN, use an authenticated TLS
+  reverse proxy or equivalent network controls and set `webui_cookie_secure`.
+- Never log or commit the WebUI admin key after its intentional one-time
+  generation/reset output. Store only PBKDF2 key hashes and hashed session
+  tokens in `state/webui.sqlite3`; keep that database out of backups/commits.
 - Model files are large; check free disk space before large mirror operations.
 
 ## Useful environment variables

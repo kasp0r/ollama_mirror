@@ -328,6 +328,7 @@ class MirrorStore:
         protected_paths = {
             self.settings.index_file.resolve(),
             self.settings.index_lock_file.resolve(),
+            self.settings.webui_database.resolve(),
             config_file_path().resolve(),
         }
         if output.resolve() in protected_paths:
@@ -339,6 +340,7 @@ class MirrorStore:
                 self.settings.manifests_dir,
                 self.settings.cache_dir,
                 self.settings.locks_dir,
+                self.settings.state_dir,
             )
         ):
             raise MirrorError("Backup output must not be inside internal mirror directories")

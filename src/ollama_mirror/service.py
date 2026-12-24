@@ -22,6 +22,7 @@ from .models import (
     ModelQuery,
     ModelTag,
     OllamaDeployment,
+    OllamaDeploymentInventory,
     OllamaDeploymentStatus,
     OllamaOperationResult,
     ProgressEvent,
@@ -90,32 +91,43 @@ class MirrorService:
 
         return callback
 
-    async def deployment_statuses(
+    async def deployment_inventories(
         self, targets: list[str] | None = None
-    ) -> list[OllamaDeploymentStatus]:
-        """Check configured deployments concurrently without failing the others."""
+    ) -> list[OllamaDeploymentInventory]:
+        """Fetch daemon models concurrently without failing the other targets."""
         deployments = self.ollama_deployments()
         if targets:
             selected = set(self.resolve_ollama_targets(targets))
             deployments = [item for item in deployments if item.name in selected]
 
-        async def check(deployment: OllamaDeployment) -> OllamaDeploymentStatus:
+        async def check(deployment: OllamaDeployment) -> OllamaDeploymentInventory:
             try:
                 async with self._ollama_client(deployment.name) as client:
                     version = await client.version()
                     models = await client.list_models()
-                return OllamaDeploymentStatus(
+                return OllamaDeploymentInventory(
                     **deployment.model_dump(),
                     available=True,
                     version=version,
                     model_count=len(models),
+                    models=models,
                 )
             except (OllamaError, OSError, ValueError) as exc:
-                return OllamaDeploymentStatus(
+                return OllamaDeploymentInventory(
                     **deployment.model_dump(), available=False, error=str(exc)
                 )
 
         return list(await asyncio.gather(*(check(item) for item in deployments)))
+
+    async def deployment_statuses(
+        self, targets: list[str] | None = None
+    ) -> list[OllamaDeploymentStatus]:
+        """Check configured deployments concurrently without failing the others."""
+        inventories = await self.deployment_inventories(targets)
+        return [
+            OllamaDeploymentStatus(**item.model_dump(exclude={"models"}))
+            for item in inventories
+        ]
 
     # ------------------------------------------------------------------ status
     async def status(self) -> dict[str, Any]:

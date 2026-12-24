@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import RequestResponseEndpoint
 
 from .. import __version__
 from ..catalog import CatalogError
@@ -19,6 +24,14 @@ from ..registry import ModelNotFoundError, RegistryError
 from ..service import MirrorService
 from .routes import router
 
+logger = logging.getLogger(__name__)
+WEBUI_STATIC = Path(__file__).parent.parent / "webui" / "static"
+WEBUI_CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
+)
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
@@ -29,6 +42,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.service = MirrorService(settings)
         app.state.jobs = JobManager()
+        if settings.webui_enabled:
+            from ..webui.state import WebUIState
+
+            app.state.webui = await asyncio.to_thread(WebUIState, settings)
+            admin_key = await asyncio.to_thread(app.state.webui.bootstrap_admin)
+            if admin_key:
+                logger.warning(
+                    "WebUI admin key generated for 'admin': %s "
+                    "(shown once; use 'ollama-mirror webui reset-key' to replace it)",
+                    admin_key,
+                )
         try:
             yield
         finally:
@@ -50,6 +74,40 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["*"],
         )
     app.include_router(router)
+    if settings.webui_enabled:
+        from ..webui.routes import router as webui_router
+
+        app.include_router(webui_router)
+        app.mount(
+            "/webui/assets",
+            StaticFiles(directory=WEBUI_STATIC),
+            name="webui-assets",
+        )
+
+        @app.get("/webui", include_in_schema=False)
+        @app.get("/webui/", include_in_schema=False)
+        @app.get("/webui/login", include_in_schema=False)
+        async def webui_index() -> FileResponse:
+            return FileResponse(
+                WEBUI_STATIC / "index.html", headers={"Cache-Control": "no-store"}
+            )
+
+        @app.middleware("http")
+        async def webui_security_headers(
+            request: Request, call_next: RequestResponseEndpoint
+        ) -> Response:
+            response = await call_next(request)
+            path = request.url.path
+            if path.startswith(("/webui", "/api/v1/webui")):
+                response.headers["Cache-Control"] = "no-store"
+                response.headers["Content-Security-Policy"] = WEBUI_CSP
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                response.headers["X-Frame-Options"] = "DENY"
+                response.headers["Referrer-Policy"] = "no-referrer"
+                response.headers["Permissions-Policy"] = (
+                    "camera=(), microphone=(), geolocation=()"
+                )
+            return response
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, str]:

@@ -159,15 +159,34 @@ model using only the TUI, including clear error messages when offline.
       dedicated persistent queue. Requirements: queued models/tags,
       configurable concurrency, priorities, pause/resume/cancel, per-item
       status and recovery after restart.
-- [ ] Add estimated time remaining to all job types (download, upload,
-      verify, backup/restore, import), with sensible handling of unknown
-      totals and changing throughput.
+- [x] Add estimated time remaining to byte-based job types (download, upload,
+      backup/restore, import and daemon pull), with unknown totals handled and
+      smoothed throughput. Verification progress is count-based, not byte-based.
 - [ ] Write API integration tests (TestClient + mocked registry/daemon).
 - [ ] Document API versioning policy (`/api/v1`).
 
 **Exit criteria:** TUI can optionally run against a remote API service; API is
 safe to expose on a trusted LAN with a token; long jobs survive client
 reconnects.
+
+---
+
+## Phase 4a - Authenticated WebUI
+
+- [x] Serve an offline-capable local HTML/CSS/JS WebUI from FastAPI and the
+      existing Docker `serve` container at `/webui`.
+- [x] Generate a one-time admin key; store only salted PBKDF2 hashes and provide
+      `webui reset-key` recovery with session revocation.
+- [x] Persist hashed browser sessions and access/change audit history in
+      SQLite, with cookie, CSRF and login rate-limit protections.
+- [x] Merge online catalog tags, mirror tags and every daemon's installed tags
+      into a lazy-loaded tree.
+- [x] Add authenticated mirror/import actions and live bytes, bandwidth and ETA.
+- [ ] Add browser end-to-end tests (Playwright) for login, tree and job views.
+- [ ] Add optional read-only users/roles if multi-user access is needed.
+- [ ] Extend generated-key/Bearer authentication to the legacy API before
+      exposing the combined service directly on a LAN.
+- [ ] Persist job history and resume/retry state alongside the WebUI database.
 
 ---
 

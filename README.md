@@ -79,6 +79,8 @@ expose it directly to an untrusted network.
   and cloud visibility.
 - Interactive Textual TUI, scriptable CLI, and a FastAPI service with
   background jobs/WebSocket progress for future MCP integration.
+- Authenticated WebUI with a model/tag tree, per-daemon status, mirror/import
+  actions, live bandwidth and ETA, and a persistent access/change audit log.
 
 ## Installation
 
@@ -163,6 +165,7 @@ survives container restarts.
 docker build -t ollama-mirror:local .
 
 # Or use Compose (API on http://127.0.0.1:8765)
+# The WebUI is at /webui; the first admin key appears in the API logs.
 cp .env.example .env       # adjust paths/UID/GID if needed
 docker compose up -d --build api
 docker compose logs -f api
@@ -441,6 +444,61 @@ models into Ollama unless you subsequently press `i`.
   the mirror directory is writable, and can test connectivity to the daemon,
   registry and catalog.
 
+## WebUI
+
+The existing HTTP service also serves the WebUI; no separate frontend server
+or Node.js build is required:
+
+```bash
+ollama-mirror serve
+# Open http://127.0.0.1:8765/webui
+```
+
+It is enabled automatically in the Docker `api` service:
+
+```bash
+docker compose up -d --build api
+# Retrieve the one-time generated admin key:
+docker compose logs api
+```
+
+On the first startup with an empty WebUI database, the service logs a generated
+key for the `admin` user. It is shown only at generation time. To replace a lost
+key and revoke all existing browser sessions:
+
+```bash
+ollama-mirror webui reset-key
+# Or, against the running container:
+docker compose exec api ollama-mirror webui reset-key
+```
+
+`ollama-mirror webui info` shows the URL and state database path.
+
+The WebUI provides:
+
+- A lazy-loaded tree of online catalog families and tags, merged with exact
+  mirrored tags and the installed tags reported by every configured daemon.
+  Badges distinguish **Online**, **Mirror**, and each named Ollama target.
+- Multi-tag mirroring and offline import into selected targets, with target
+  failures isolated in the same way as the CLI/API.
+- Live operation progress showing percent, completed/total bytes, smoothed
+  bandwidth and estimated time remaining when the total size is known.
+- Mirror storage summaries and a persistent table of logins, logouts, catalog
+  access/refreshes, mirror requests and import requests.
+
+Credentials, sessions and audit history are stored in
+`<mirror_dir>/state/webui.sqlite3`. Admin keys use salted PBKDF2-SHA256 hashes;
+browser session tokens are hashed in SQLite. The session cookie is `HttpOnly`
+and `SameSite=Strict`, and mutations require a per-session CSRF token. Repeated
+failed logins are rate-limited. The database is mode `0600` inside a mode `0700`
+state directory. Sessions expire after 12 hours by default.
+
+Set `webui_enabled = false` to disable the interface. When running behind an
+HTTPS reverse proxy, set `webui_cookie_secure = true`. **The WebUI login does
+not add authentication to the legacy `/api/v1` routes.** Keep the service on
+localhost by default; for LAN access, protect both the WebUI and legacy API
+with an authenticated TLS reverse proxy or equivalent network controls.
+
 ## API service
 
 ```bash
@@ -512,6 +570,10 @@ include_cloud = false
 max_concurrent_downloads = 4
 api_host = "127.0.0.1"
 api_port = 8765
+webui_enabled = true
+webui_session_ttl_hours = 12
+webui_cookie_secure = false
+webui_audit_retention_days = 90
 
 [ollama_deployments]
 office = "http://192.168.1.20:11434"
@@ -535,6 +597,10 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
 | `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
 | `OLLAMA_MIRROR_API_HOST` / `OLLAMA_MIRROR_API_PORT` | `127.0.0.1` / `8765` |
+| `OLLAMA_MIRROR_WEBUI_ENABLED` | `true` |
+| `OLLAMA_MIRROR_WEBUI_SESSION_TTL_HOURS` | `12` |
+| `OLLAMA_MIRROR_WEBUI_COOKIE_SECURE` | `false` |
+| `OLLAMA_MIRROR_WEBUI_AUDIT_RETENTION_DAYS` | `90` |
 
 ## Architecture
 
@@ -548,6 +614,7 @@ flowchart LR
     subgraph Clients["Users and automation"]
         TUI["Textual TUI"]
         CLI["Typer CLI"]
+        Web["Authenticated WebUI"]
         API["FastAPI service<br/>future MCP"]
     end
 
@@ -573,6 +640,7 @@ flowchart LR
 
     TUI --> Service
     CLI --> Service
+    Web --> API
     API --> Service
     Service --> Registry
     Service --> Catalog

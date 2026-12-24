@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8765, ge=1, le=65535)
     api_cors_origins: list[str] = Field(default_factory=list)
 
+    webui_enabled: bool = True
+    webui_session_ttl_hours: int = Field(default=12, ge=1, le=168)
+    webui_cookie_secure: bool = False
+    webui_audit_retention_days: int = Field(default=90, ge=1, le=3650)
+
     log_level: str = "INFO"
 
     @classmethod
@@ -187,6 +192,14 @@ class Settings(BaseSettings):
         return self.mirror_dir / ".locks"
 
     @property
+    def state_dir(self) -> Path:
+        return self.mirror_dir / "state"
+
+    @property
+    def webui_database(self) -> Path:
+        return self.state_dir / "webui.sqlite3"
+
+    @property
     def tags_cache_dir(self) -> Path:
         return self.cache_dir / "tags"
 
@@ -207,6 +220,7 @@ class Settings(BaseSettings):
             self.cache_dir,
             self.tags_cache_dir,
             self.locks_dir,
+            self.state_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
 
