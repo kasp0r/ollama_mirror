@@ -10,8 +10,17 @@ Guidance for AI coding agents and human contributors working on **ollama-mirror*
 ## Project purpose
 
 `ollama-mirror` mirrors the [Ollama open model library](https://ollama.com/library)
-into a user-selected directory (default `./data/ollama_mirror`) and
-restores models into a running Ollama daemon when the machine is offline.
+into a user-selected directory (default `./data/ollama_mirror`). It has two
+primary use cases:
+
+1. **Personal mirror/backup:** download and preserve open models while online,
+   including portable backup archives, without requiring an Ollama daemon.
+2. **LAN repository:** keep a central mirror and load its models into one or
+   more named Ollama deployments without internet access. Target failures are
+   isolated so one offline daemon does not block the others.
+
+Ollama Mirror is not an OCI registry. It restores through each target's Ollama
+HTTP API and never writes directly to daemon model directories.
 
 It is a Python 3.11+ project with three front-ends over one service layer:
 

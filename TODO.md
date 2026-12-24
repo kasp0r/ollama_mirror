@@ -2,11 +2,12 @@
 
 ## Vision
 
-A reliable, offline-first tool for curating a local mirror of Ollama's **open
-model library**. A user can browse/filter the catalog in a TUI, mirror selected
-models to `./data/ollama_mirror`, and later load those models into an
-Ollama daemon without internet access. The same functionality is available via
-CLI and a local API so a future MCP server (or other clients) can reuse it.
+A reliable, offline-first tool for curating a central mirror of Ollama's
+**open model library**. It serves two primary use cases: personal model
+mirroring/backup while online, and a LAN repository that loads mirrored models
+into one or more Ollama deployments without internet. Users can browse/filter
+the catalog in a TUI and automate the same operations through the CLI and API.
+A future MCP server (or other clients) should reuse the same service layer.
 
 Legend: `[x]` done in the initial scaffold, `[ ]` planned.
 

@@ -15,6 +15,44 @@ The default mirror location is **`./data/ollama_mirror`** (the same example
 used in `.env.example`) and is configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
 Change it to a location suitable for your system.
 
+## Primary use cases
+
+### 1. Personal mirror and backup while online
+
+A user downloads open models into durable, deduplicated storage and optionally
+creates portable backup archives. No Ollama daemon is needed for mirroring or
+backup:
+
+```bash
+ollama-mirror mirror pull qwen3:4b
+ollama-mirror mirror backup --verify -o ollama-models.tar
+```
+
+The mirror and its backups remain usable later without internet.
+
+### 2. Local LAN repository for Ollama deployments
+
+A mirror host acts as the central model repository for one or more Ollama
+daemons on the LAN. It needs internet access only while discovering or
+mirroring models. Afterwards, it can load those models into reachable targets
+without internet:
+
+```bash
+ollama-mirror mirror import qwen3:4b --target default
+ollama-mirror mirror import qwen3:4b --target office --target edge
+```
+
+The FastAPI service exposes the same operation as a background job for LAN
+automation. Each target receives blobs through its own Ollama HTTP API, and an
+offline target does not block the others. The repository host must be able to
+reach each selected daemon; the targets do not need internet access.
+
+Ollama Mirror is **not an OCI registry** and targets do not pull from it
+directly. It orchestrates blob upload and model creation through each daemon's
+API. For remote LAN API access, put the unauthenticated service behind an
+authenticated TLS reverse proxy or equivalent network access control; do not
+expose it directly to an untrusted network.
+
 ## Features
 
 - Browse the open model catalog in a tree (model families with lazy-loaded
