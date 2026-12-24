@@ -127,6 +127,8 @@ class MirrorStore:
                 )
                 return existing
 
+        self._preflight_disk_space(manifest.descriptors, progress)
+
         semaphore = asyncio.Semaphore(max(1, self.settings.max_concurrent_downloads))
 
         async def fetch(descriptor: Any) -> None:
@@ -190,6 +192,50 @@ class MirrorStore:
         )
         return entry
 
+    def _preflight_disk_space(
+        self, descriptors: Iterable[Any], progress: ProgressCallback | None = None
+    ) -> None:
+        """Estimate bytes still required before starting registry downloads."""
+        required = 0
+        unknown_sizes = 0
+        seen: set[str] = set()
+        for descriptor in descriptors:
+            if descriptor.digest in seen:
+                continue
+            seen.add(descriptor.digest)
+            destination = self.settings.blobs_dir / blob_filename(descriptor.digest)
+            if destination.exists() and destination.stat().st_size == descriptor.size:
+                continue
+            part = destination.with_name(f"{destination.name}.part")
+            offset = part.stat().st_size if part.exists() else 0
+            if descriptor.size and offset > descriptor.size:
+                offset = 0
+            if descriptor.size:
+                required += max(0, descriptor.size - offset)
+            else:
+                unknown_sizes += 1
+        if unknown_sizes:
+            emit(
+                progress,
+                ProgressEvent(
+                    kind="status",
+                    message=(
+                        f"{unknown_sizes} blob(s) have unknown size; disk preflight covers known sizes only"
+                    ),
+                ),
+            )
+        if not required:
+            return
+        usage = shutil.disk_usage(self.settings.blobs_dir)
+        reserve = self.settings.disk_space_reserve_bytes
+        needed = required + reserve
+        if usage.free < needed:
+            raise MirrorError(
+                f"Insufficient disk space for download: need {required / 1e9:.2f} GB "
+                f"plus {reserve / 1e9:.2f} GB reserve, "
+                f"but only {usage.free / 1e9:.2f} GB is free"
+            )
+
     # ---------------------------------------------------------------- removal
     def remove(self, ref: ModelRef, gc: bool = True) -> bool:
         with self._locked():
@@ -215,11 +261,7 @@ class MirrorStore:
         removed: list[str] = []
         with self._locked():
             index = self._read_index()
-            referenced = {
-                blob.digest
-                for model in index.models.values()
-                for blob in model.blobs
-            }
+            referenced = {blob.digest for model in index.models.values() for blob in model.blobs}
             if not self.settings.blobs_dir.exists():
                 return removed
             now = time.time()
@@ -302,9 +344,7 @@ class MirrorStore:
             ollama_models_dir=str(ollama_path) if ollama_path is not None else None,
             ollama_disk_total_bytes=ollama_usage.total if ollama_usage else None,
             ollama_disk_free_bytes=ollama_usage.free if ollama_usage else None,
-            ollama_disk_used_bytes=(
-                ollama_usage.total - ollama_usage.free if ollama_usage else None
-            ),
+            ollama_disk_used_bytes=(ollama_usage.total - ollama_usage.free if ollama_usage else None),
         )
 
     # --------------------------------------------------------- backup/sharing
@@ -345,9 +385,7 @@ class MirrorStore:
         ):
             raise MirrorError("Backup output must not be inside internal mirror directories")
         if output.exists() and not force:
-            raise MirrorError(
-                f"Backup archive {output} already exists; use --force to overwrite"
-            )
+            raise MirrorError(f"Backup archive {output} already exists; use --force to overwrite")
 
         index = self._read_index()
         entries = self._select_entries(index, refs)
@@ -400,9 +438,7 @@ class MirrorStore:
                         seen_paths.add(blob_path)
                         path = self.settings.blobs_dir / blob_filename(blob.digest)
                         if not path.is_file():
-                            raise MirrorError(
-                                f"Blob {blob.digest} for {entry.display_name} is missing"
-                            )
+                            raise MirrorError(f"Blob {blob.digest} for {entry.display_name} is missing")
                         archive.add(path, arcname=blob_path, recursive=False)
                         inventory.append(
                             BackupFile(
@@ -427,9 +463,7 @@ class MirrorStore:
                     models=[entry.key for entry in entries],
                     files=inventory,
                 )
-                _tar_add_bytes(
-                    archive, "backup.json", metadata.model_dump_json(indent=2).encode()
-                )
+                _tar_add_bytes(archive, "backup.json", metadata.model_dump_json(indent=2).encode())
             os.replace(temporary, output)
         except Exception:
             temporary.unlink(missing_ok=True)
@@ -451,18 +485,14 @@ class MirrorStore:
 
         with tarfile.open(archive_path, "r:*") as archive:
             members = self._validate_backup_archive(archive)
-            metadata = BackupMetadata.model_validate_json(
-                _read_tar_member(archive, members, "backup.json")
-            )
+            metadata = BackupMetadata.model_validate_json(_read_tar_member(archive, members, "backup.json"))
             if metadata.format_version > 1:
                 raise MirrorError(
                     f"Backup format {metadata.format_version} is newer than supported version 1"
                 )
             index_bytes = _read_tar_member(archive, members, "index.json")
             archived_index = MirrorIndex.model_validate_json(index_bytes)
-            self._validate_archive_contents(
-                members, archived_index, metadata.files, index_bytes
-            )
+            self._validate_archive_contents(members, archived_index, metadata.files, index_bytes)
             entries = self._select_entries(archived_index, refs)
             for entry in entries:
                 self._validate_entry(entry, members)
@@ -487,11 +517,7 @@ class MirrorStore:
                         )
                     )
                     continue
-                if (
-                    existing is not None
-                    and existing.manifest_digest != entry.manifest_digest
-                    and not force
-                ):
+                if existing is not None and existing.manifest_digest != entry.manifest_digest and not force:
                     raise MirrorError(
                         f"{entry.display_name} already exists with different content "
                         "(use force to replace it)"
@@ -553,21 +579,15 @@ class MirrorStore:
                     )
                 )
                 continue
-            if (
-                existing is not None
-                and existing.manifest_digest != entry.manifest_digest
-                and not force
-            ):
+            if existing is not None and existing.manifest_digest != entry.manifest_digest and not force:
                 raise MirrorError(
-                    f"{entry.display_name} already exists with different content "
-                    "(use force to replace it)"
+                    f"{entry.display_name} already exists with different content (use force to replace it)"
                 )
             source_manifest = source._entry_manifest_path(entry)
             if not source_manifest.is_file():
                 raise MirrorError(f"Manifest for {entry.display_name} is missing in {source_dir}")
             source_blobs = {
-                blob.digest: source.settings.blobs_dir / blob_filename(blob.digest)
-                for blob in entry.blobs
+                blob.digest: source.settings.blobs_dir / blob_filename(blob.digest) for blob in entry.blobs
             }
             for digest, source_blob in source_blobs.items():
                 if not source_blob.is_file():
@@ -601,9 +621,7 @@ class MirrorStore:
                 self._write_index(index)
         return results
 
-    def _select_entries(
-        self, index: MirrorIndex, refs: list[ModelRef] | None
-    ) -> list[MirrorModel]:
+    def _select_entries(self, index: MirrorIndex, refs: list[ModelRef] | None) -> list[MirrorModel]:
         if not refs:
             return sorted(index.models.values(), key=lambda item: item.display_name)
         entries: list[MirrorModel] = []
@@ -642,9 +660,7 @@ class MirrorStore:
             if name not in members:
                 raise MirrorError(f"Archive is missing blob {blob.digest}")
 
-    def _validate_backup_archive(
-        self, archive: tarfile.TarFile
-    ) -> dict[str, tarfile.TarInfo]:
+    def _validate_backup_archive(self, archive: tarfile.TarFile) -> dict[str, tarfile.TarInfo]:
         members: dict[str, tarfile.TarInfo] = {}
         for member in archive.getmembers():
             name = member.name
@@ -700,8 +716,7 @@ class MirrorStore:
             missing = sorted(expected_files - set(inventory))
             extra = sorted(set(inventory) - expected_files)
             raise MirrorError(
-                f"Backup integrity inventory does not match its index "
-                f"(missing={missing}, extra={extra})"
+                f"Backup integrity inventory does not match its index (missing={missing}, extra={extra})"
             )
         index_entry = inventory["index.json"]
         if index_bytes is None or len(index_bytes) != index_entry.size:
@@ -711,13 +726,9 @@ class MirrorStore:
         for entry in index.models.values():
             manifest_entry = inventory[entry.manifest_path]
             if manifest_entry.sha256 != entry.manifest_digest.removeprefix("sha256:"):
-                raise MirrorError(
-                    f"Backup metadata hash mismatch for manifest {entry.manifest_path}"
-                )
+                raise MirrorError(f"Backup metadata hash mismatch for manifest {entry.manifest_path}")
             if members[entry.manifest_path].size != manifest_entry.size:
-                raise MirrorError(
-                    f"Backup size mismatch for manifest {entry.manifest_path}"
-                )
+                raise MirrorError(f"Backup size mismatch for manifest {entry.manifest_path}")
             for blob in entry.blobs:
                 blob_path = f"blobs/{blob_filename(blob.digest)}"
                 blob_entry = inventory[blob_path]
@@ -805,9 +816,7 @@ class MirrorStore:
                         ),
                     )
             if size and completed != size:
-                raise MirrorError(
-                    f"Size mismatch for {digest}: expected {size} bytes, got {completed}"
-                )
+                raise MirrorError(f"Size mismatch for {digest}: expected {size} bytes, got {completed}")
             actual = "sha256:" + hasher.hexdigest()
             if actual != digest:
                 raise MirrorError(f"Checksum mismatch for {digest}: content is {actual}")
@@ -870,9 +879,7 @@ class MirrorStore:
         manifest_data = manifest_path.read_bytes()
         manifest_digest = "sha256:" + hashlib.sha256(manifest_data).hexdigest()
         if manifest_digest != entry.manifest_digest:
-            raise MirrorError(
-                f"Manifest for {entry.display_name} is corrupt; run 'mirror verify'"
-            )
+            raise MirrorError(f"Manifest for {entry.display_name} is corrupt; run 'mirror verify'")
         manifest = json.loads(manifest_data)
         layers = manifest.get("layers", [])
 
@@ -885,9 +892,7 @@ class MirrorStore:
                 raise MirrorError(f"Blob {digest} for {entry.display_name} is missing from the mirror")
             expected_size = int(descriptor.get("size") or 0)
             if expected_size and path.stat().st_size != expected_size:
-                raise MirrorError(
-                    f"Blob {digest} for {entry.display_name} has an unexpected size"
-                )
+                raise MirrorError(f"Blob {digest} for {entry.display_name} has an unexpected size")
             if not await ollama.blob_exists(digest):
                 await ollama.push_blob(digest, path, progress, model=entry.display_name)
 
@@ -985,6 +990,7 @@ def parse_refs(values: Iterable[str], default_host: str = "registry.ollama.ai") 
 
     return [parse_model_ref(value, default_host=default_host) for value in values]
 
+
 def _entry_reference(entry: MirrorModel) -> str:
     base = f"{entry.registry}/{entry.namespace}/{entry.name}:{entry.tag}"
     return f"{base}@{entry.digest}" if entry.digest else base
@@ -1003,9 +1009,7 @@ def _tar_add_bytes(archive: tarfile.TarFile, name: str, data: bytes) -> None:
     archive.addfile(info, io.BytesIO(data))
 
 
-def _read_tar_member(
-    archive: tarfile.TarFile, members: dict[str, tarfile.TarInfo], name: str
-) -> bytes:
+def _read_tar_member(archive: tarfile.TarFile, members: dict[str, tarfile.TarInfo], name: str) -> bytes:
     member = members.get(name)
     if member is None:
         raise MirrorError(f"Backup archive is missing {name}")

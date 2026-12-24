@@ -23,3 +23,13 @@ def test_invalid_catalog_sort_is_friendly(tmp_path: Path, monkeypatch) -> None:
     assert result.exit_code != 0
     assert "sort must be" in result.output
     assert "Traceback" not in result.output
+
+
+def test_serve_host_override_cannot_bypass_remote_auth_guard(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("OLLAMA_MIRROR_MIRROR_DIR", str(tmp_path / "mirror"))
+    monkeypatch.setenv("OLLAMA_MIRROR_API_AUTH_REQUIRED", "false")
+    monkeypatch.setenv("OLLAMA_MIRROR_API_ALLOW_INSECURE_REMOTE", "false")
+    result = CliRunner().invoke(app, ["serve", "--host", "0.0.0.0"])
+    assert result.exit_code != 0
+    assert isinstance(result.exception, RuntimeError)
+    assert "unauthenticated non-loopback" in str(result.exception)

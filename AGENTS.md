@@ -177,8 +177,10 @@ docker compose --profile cli run --rm cli mirror list
   and expose smoothed bandwidth/ETA when totals are known.
 - The WebUI uses separate `/api/v1/webui` routes with an SQLite-backed admin
   login, `HttpOnly`/`SameSite=Strict` sessions and CSRF-protected mutations.
-  Legacy `/api/v1` routes remain unauthenticated; do not mistake WebUI auth for
-  authentication of the whole API.
+  Legacy `/api/v1` HTTP and WebSocket routes require the same generated admin
+  key through `Authorization: Bearer <key>` when `api_auth_required` is true
+  (the default). Successful Bearer verification is cached only against the
+  current credential version so polling does not repeatedly compute PBKDF2.
 - The planned MCP tools are listed in `src/ollama_mirror/mcp/__init__.py`.
 
 ## Security and safety
@@ -190,16 +192,19 @@ docker compose --profile cli run --rm cli mirror list
 - Never interpolate unvalidated input into filesystem paths.
 - Do not add telemetry or external calls beyond the configured registry,
   catalog and Ollama daemon.
-- The API currently has no authentication; bind it to localhost unless you add
-  auth and TLS. This applies inside containers too: do not publish an
-  unauthenticated API on a public interface.
-- The WebUI has its own authenticated/audited API, but this does not protect
-  legacy API routes. If exposing either on a LAN, use an authenticated TLS
-  reverse proxy or equivalent network controls and set `webui_cookie_secure`.
+- The API requires Bearer admin-key authentication by default. Bind it to
+  localhost and use TLS for remote access. `api_allow_insecure_remote=true` is
+  required to disable authentication on a non-loopback bind and is intentionally
+  an unsafe, explicit override.
+- The WebUI has its own authenticated/audited session API. Use an authenticated
+  TLS reverse proxy or equivalent network controls for LAN deployment and set
+  `webui_cookie_secure` when HTTPS is enabled.
 - Never log or commit the WebUI admin key after its intentional one-time
   generation/reset output. Store only PBKDF2 key hashes and hashed session
   tokens in `state/webui.sqlite3`; keep that database out of backups/commits.
-- Model files are large; check free disk space before large mirror operations.
+- Model files are large; mirror pulls preflight free disk space against
+  remaining bytes and `disk_space_reserve_bytes`. Unknown manifest sizes are
+  reported and cannot be preflighted exactly.
 
 ## Useful environment variables
 

@@ -129,9 +129,7 @@ class OllamaClient:
         progress: ProgressCallback | None,
     ) -> None:
         try:
-            async with self.client.stream(
-                "POST", self.url(path), json=payload, timeout=None
-            ) as response:
+            async with self.client.stream("POST", self.url(path), json=payload, timeout=None) as response:
                 if response.status_code != 200:
                     detail = (await response.aread()).decode("utf-8", "replace")[:300]
                     raise OllamaError(

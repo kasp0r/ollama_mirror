@@ -29,12 +29,14 @@ public disclosure.
 
 ## Security considerations for users
 
-- The HTTP API has **no authentication** by default. Bind it to localhost or
-  put it behind an authenticated, encrypted reverse proxy.
-- The WebUI uses a generated admin key, hashed SQLite credentials and sessions,
-  CSRF-protected mutations, secure response headers and login rate limiting.
-  Its login protects only `/api/v1/webui`; it does **not** secure legacy API
-  routes. Protect the combined service before exposing it to a LAN.
+- The HTTP API requires the generated admin key as a Bearer credential by
+  default. Keep it on localhost where possible and use TLS for remote access.
+  Disabling authentication on a non-loopback bind requires the explicit unsafe
+  `api_allow_insecure_remote = true` override.
+- The WebUI uses the same generated admin key, hashed SQLite credentials and
+  sessions, CSRF-protected mutations, secure response headers and login rate
+  limiting. WebUI sessions and legacy Bearer authentication are separate but
+  share credential rotation through `webui reset-key`.
 - The first admin key and keys produced by `webui reset-key` are intentionally
   printed for the operator. Do not paste them into issues or commit them. Use
   HTTPS and set `webui_cookie_secure = true` in deployed environments.

@@ -43,9 +43,7 @@ KNOWN_CAPABILITIES = {
 }
 _PARAMETER_RE = re.compile(r"^(?:\d+(?:\.\d+)?b|\d+x\d+(?:\.\d+)?b|e\d+b)$", re.IGNORECASE)
 _SIZE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(TB|GB|MB|KB)", re.IGNORECASE)
-_RELATIVE_RE = re.compile(
-    r"(\d+|an?)\s*(second|minute|hour|day|week|month|year)s?\s+ago", re.IGNORECASE
-)
+_RELATIVE_RE = re.compile(r"(\d+|an?)\s*(second|minute|hour|day|week|month|year)s?\s+ago", re.IGNORECASE)
 
 
 class CatalogCache(BaseModel):
@@ -170,9 +168,7 @@ class OllamaCatalog:
                 return self._attach_cached_tags(cached_models)
             raise CatalogError("No models were parsed from the Ollama library")
         self.settings.ensure_directories()
-        _atomic_write_text(
-            self.cache_file, CatalogCache(models=models).model_dump_json(indent=2)
-        )
+        _atomic_write_text(self.cache_file, CatalogCache(models=models).model_dump_json(indent=2))
         return self._attach_cached_tags(models)
 
     async def fetch_models(self, query: str | None = None, sort: str = "popular") -> list[CatalogModel]:
@@ -343,14 +339,21 @@ class OllamaCatalog:
             container = anchor.find_parent(
                 "div", class_=lambda value: value and "px-4" in value and "py-3" in value
             )
-            text = container.get_text(" ", strip=True) if container is not None else anchor.get_text(" ", strip=True)
+            text = (
+                container.get_text(" ", strip=True)
+                if container is not None
+                else anchor.get_text(" ", strip=True)
+            )
             size_match = _SIZE_RE.search(text)
             size_display = size_match.group(0) if size_match else None
             context_match = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)([KMG])(?![A-Za-z])", text)
             context_display = context_match.group(0) if context_match else None
             context_length = None
             if context_match:
-                context_length = int(float(context_match.group(1)) * {"K": 1_000, "M": 1_000_000, "G": 1_000_000_000}[context_match.group(2)])
+                context_length = int(
+                    float(context_match.group(1))
+                    * {"K": 1_000, "M": 1_000_000, "G": 1_000_000_000}[context_match.group(2)]
+                )
             digest = None
             mono = container.select_one("span.font-mono") if container is not None else None
             if mono is not None:
@@ -417,13 +420,9 @@ class OllamaCatalog:
                 continue
             if query.only_local and model.name not in local_names:
                 continue
-            if query.updated_after and (
-                model.updated_at is None or model.updated_at < query.updated_after
-            ):
+            if query.updated_after and (model.updated_at is None or model.updated_at < query.updated_after):
                 continue
-            if query.updated_before and (
-                model.updated_at is None or model.updated_at > query.updated_before
-            ):
+            if query.updated_before and (model.updated_at is None or model.updated_at > query.updated_before):
                 continue
             candidate_tags = model.tags
             if not query.include_cloud and model.tags:
@@ -440,9 +439,7 @@ class OllamaCatalog:
                     # fetch tags (or mirror the model) for exact metadata.
                     sizes = [
                         estimate
-                        for estimate in (
-                            parameter_size_to_bytes(value) for value in model.parameter_sizes
-                        )
+                        for estimate in (parameter_size_to_bytes(value) for value in model.parameter_sizes)
                         if estimate is not None
                     ]
                 if not any(low <= size <= high for size in sizes):
@@ -451,7 +448,9 @@ class OllamaCatalog:
 
         reverse = query.descending
         if query.sort_by == "updated":
-            filtered.sort(key=lambda item: item.updated_at or datetime.min.replace(tzinfo=UTC), reverse=reverse)
+            filtered.sort(
+                key=lambda item: item.updated_at or datetime.min.replace(tzinfo=UTC), reverse=reverse
+            )
         elif query.sort_by == "size":
             filtered.sort(key=lambda item: item.size_bytes or 0, reverse=reverse)
         elif query.sort_by == "pulls":

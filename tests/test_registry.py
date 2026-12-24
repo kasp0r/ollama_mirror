@@ -30,12 +30,8 @@ async def test_download_resumes_partial_file(settings: Settings) -> None:
             headers={"Content-Range": f"bytes 4-{len(data) - 1}/{len(data)}"},
         )
 
-    route = respx.get(
-        f"https://registry.test/v2/library/qwen3/blobs/{digest}"
-    ).mock(side_effect=respond)
-    descriptor = Descriptor(
-        media_type="application/vnd.ollama.image.model", digest=digest, size=len(data)
-    )
+    route = respx.get(f"https://registry.test/v2/library/qwen3/blobs/{digest}").mock(side_effect=respond)
+    descriptor = Descriptor(media_type="application/vnd.ollama.image.model", digest=digest, size=len(data))
     async with RegistryClient(settings) as client:
         await client.download_blob(ref, descriptor, destination)
 

@@ -93,9 +93,7 @@ class ConfigScreen(ModalScreen[bool]):
         log.clear()
         log.write("Validating (schema, paths and connectivity)…")
         try:
-            result = await validate_settings(
-                self.collect_values(), check_network=True, path=self.config_path
-            )
+            result = await validate_settings(self.collect_values(), check_network=True, path=self.config_path)
         except Exception as exc:
             log.clear()
             log.write(f"[red]Validation failed:[/] {exc}")
@@ -116,9 +114,7 @@ class ConfigScreen(ModalScreen[bool]):
     def save_config(self) -> None:
         log = self.query_one("#config-log", RichLog)
         try:
-            path = write_config_data(
-                self.collect_values(), path=self.config_path, merge=False
-            )
+            path = write_config_data(self.collect_values(), path=self.config_path, merge=False)
         except (ConfigError, OSError) as exc:
             log.write(f"[red]Save failed:[/] {exc}")
             return

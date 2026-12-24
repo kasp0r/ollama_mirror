@@ -1,4 +1,4 @@
-.PHONY: install test lint typecheck format check run-tui serve dev-webui docker-build docker-up docker-down docker-tui docker-cli
+.PHONY: install test lint typecheck format check run-tui serve dev-webui build hooks docker-build docker-up docker-down docker-tui docker-cli
 
 install:
 	pip install -e '.[dev]'
@@ -26,3 +26,9 @@ serve:
 
 dev-webui:
 	./scripts/dev-webui.sh
+
+build:
+	python -m build
+
+hooks:
+	pre-commit install

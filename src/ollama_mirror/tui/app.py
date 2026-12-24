@@ -90,8 +90,7 @@ def _format_disk_usage(total: int | None, used: int | None, free: int | None) ->
     used = used if used is not None else max(0, total - free)
     percent = (used / total * 100) if total else 0
     return (
-        f"{format_bytes(used)} used / {format_bytes(total)} "
-        f"({percent:.0f}%) · {format_bytes(free)} available"
+        f"{format_bytes(used)} used / {format_bytes(total)} ({percent:.0f}%) · {format_bytes(free)} available"
     )
 
 
@@ -387,8 +386,7 @@ class MirrorApp(App[None]):
             self._rebuild_status_maps()
             self._apply_filters()
             self._set_status(
-                f"{len(self.catalog)} models · {len(self.mirrored)} mirrored · "
-                f"{len(self.local)} local"
+                f"{len(self.catalog)} models · {len(self.mirrored)} mirrored · {len(self.local)} local"
             )
         except Exception as exc:
             self._set_status("Failed to load catalog")
@@ -420,12 +418,8 @@ class MirrorApp(App[None]):
             f"{format_bytes(stats.used_by_mirror_bytes)} "
             f"({stats.model_count} models, {stats.blob_count} blobs)"
         )
-        mirror_disk = _format_disk_usage(
-            stats.total_disk_bytes, stats.used_disk_bytes, stats.free_bytes
-        )
-        self.query_one("#storage", Static).update(
-            f"Mirror disk: {mirror_disk} · Mirrored models: {mirrored}"
-        )
+        mirror_disk = _format_disk_usage(stats.total_disk_bytes, stats.used_disk_bytes, stats.free_bytes)
+        self.query_one("#storage", Static).update(f"Mirror disk: {mirror_disk} · Mirrored models: {mirrored}")
         if stats.ollama_disk_total_bytes is not None and stats.ollama_disk_free_bytes is not None:
             ollama_disk = _format_disk_usage(
                 stats.ollama_disk_total_bytes,
@@ -437,9 +431,7 @@ class MirrorApp(App[None]):
         elif stats.ollama_models_dir:
             ollama_text = f"Ollama disk: unavailable ({stats.ollama_models_dir})"
         else:
-            ollama_text = (
-                "Ollama disk: unknown (set ollama_models_dir or OLLAMA_MODELS)"
-            )
+            ollama_text = "Ollama disk: unknown (set ollama_models_dir or OLLAMA_MODELS)"
         self.query_one("#ollama-storage", Static).update(ollama_text)
 
     # -------------------------------------------------------------- tree view
@@ -458,14 +450,8 @@ class MirrorApp(App[None]):
         mirrored_entries = self.mirrored_by_model.get(model.name, [])
         local_tags = self.local_by_model.get(model.name, {})
         if not self.show_cloud:
-            mirrored_entries = [
-                entry for entry in mirrored_entries if not is_cloud_tag_name(entry.tag)
-            ]
-            local_tags = {
-                full: short
-                for full, short in local_tags.items()
-                if not is_cloud_tag_name(short)
-            }
+            mirrored_entries = [entry for entry in mirrored_entries if not is_cloud_tag_name(entry.tag)]
+            local_tags = {full: short for full, short in local_tags.items() if not is_cloud_tag_name(short)}
         text = Text()
         text.append("● " if model.name in self.selected else "  ", style=SELECTED_STYLE)
         text.append("✓ " if mirrored_entries else "  ", style=MIRROR_STYLE)
@@ -486,14 +472,8 @@ class MirrorApp(App[None]):
         size_range = model.size_range_bytes
         if size_range:
             low, high = size_range
-            details.append(
-                format_bytes(low)
-                if low == high
-                else f"{format_bytes(low)}-{format_bytes(high)}"
-            )
-        updated = model.updated_text or (
-            model.updated_at.date().isoformat() if model.updated_at else None
-        )
+            details.append(format_bytes(low) if low == high else f"{format_bytes(low)}-{format_bytes(high)}")
+        updated = model.updated_text or (model.updated_at.date().isoformat() if model.updated_at else None)
         if updated:
             details.append(updated)
         if details:
@@ -573,9 +553,7 @@ class MirrorApp(App[None]):
         for full_name, (short, mirrored, local) in known.items():
             if full_name in seen:
                 continue
-            tag = self.tag_by_name.get(full_name) or ModelTag(
-                name=full_name, model=model.name, tag=short
-            )
+            tag = self.tag_by_name.get(full_name) or ModelTag(name=full_name, model=model.name, tag=short)
             self.tag_by_name[full_name] = tag
             entries.append((tag, mirrored, local))
             seen.add(full_name)
@@ -618,12 +596,8 @@ class MirrorApp(App[None]):
         """Drop selections that are hidden because they are cloud-only."""
         if self.show_cloud:
             return
-        self.selected_tags = {
-            name for name in self.selected_tags if not is_cloud_tag_name(name)
-        }
-        self.selected = {
-            name for name in self.selected if not self._model_is_cloud_only(name)
-        }
+        self.selected_tags = {name for name in self.selected_tags if not is_cloud_tag_name(name)}
+        self.selected = {name for name in self.selected if not self._model_is_cloud_only(name)}
 
     def _render_tree(self) -> None:
         tree = self.query_one("#models", MirrorTree)
@@ -726,9 +700,7 @@ class MirrorApp(App[None]):
         size_option = str(self.query_one("#size", Select).value)
         updated_option = str(self.query_one("#updated", Select).value)
 
-        query = ModelQuery(
-            text=search or None, sort_by="name", include_cloud=self.show_cloud
-        )
+        query = ModelQuery(text=search or None, sort_by="name", include_cloud=self.show_cloud)
         if capability != "all":
             query.capabilities = [capability]
         if size_option == "over64":
@@ -738,9 +710,7 @@ class MirrorApp(App[None]):
         if updated_option != "all":
             query.updated_after = utcnow() - timedelta(days=int(updated_option))
 
-        self.view_models = self.service.catalog.filter_models(
-            self.catalog, query, self.mirrored, self.local
-        )
+        self.view_models = self.service.catalog.filter_models(self.catalog, query, self.mirrored, self.local)
         self._render_tree()
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -873,9 +843,7 @@ class MirrorApp(App[None]):
         """Select all catalog model families installed in the Ollama daemon."""
         catalog_names = {model.name for model in self.catalog}
         local_names = {
-            name
-            for name in set(self.local_by_model) & catalog_names
-            if not self._model_is_cloud_only(name)
+            name for name in set(self.local_by_model) & catalog_names if not self._model_is_cloud_only(name)
         }
         if not local_names:
             self.notify(
@@ -916,18 +884,10 @@ class MirrorApp(App[None]):
 
     def _mirrored_refs_for_action(self) -> list[ModelRef]:
         if self.selected_tags:
-            return [
-                _entry_ref(entry)
-                for entry in self.mirrored
-                if entry.display_name in self.selected_tags
-            ]
+            return [_entry_ref(entry) for entry in self.mirrored if entry.display_name in self.selected_tags]
         data = self._cursor_data()
         if isinstance(data, TagNodeData) and not self.selected:
-            return [
-                _entry_ref(entry)
-                for entry in self.mirrored
-                if entry.display_name == data.tag.name
-            ]
+            return [_entry_ref(entry) for entry in self.mirrored if entry.display_name == data.tag.name]
         targets = self._model_targets()
         return [_entry_ref(entry) for entry in self.mirrored if entry.name in targets]
 
@@ -967,9 +927,7 @@ class MirrorApp(App[None]):
             return
         models = self._model_targets()
         if models:
-            self.request_mirror(
-                [f"{name}:latest" for name in models], model_names=models
-            )
+            self.request_mirror([f"{name}:latest" for name in models], model_names=models)
 
     def _tag_for_name(self, name: str) -> ModelTag | None:
         tag = self.tag_by_name.get(name)
@@ -983,9 +941,7 @@ class MirrorApp(App[None]):
         return None
 
     @work(exclusive=True, group="mirror-prepare")
-    async def request_mirror(
-        self, tag_names: list[str], model_names: list[str] | None = None
-    ) -> None:
+    async def request_mirror(self, tag_names: list[str], model_names: list[str] | None = None) -> None:
         """Resolve sizes for the requested tags and ask before downloading."""
         if self.busy:
             self.notify("Another operation is running", severity="warning")
@@ -1009,9 +965,7 @@ class MirrorApp(App[None]):
                         self.tag_by_name[tag.name] = tag
                     self._refresh_model_node(model)
                 except Exception as exc:
-                    self._write_log(
-                        f"[yellow]Could not load tag sizes for {model}:[/] {exc}"
-                    )
+                    self._write_log(f"[yellow]Could not load tag sizes for {model}:[/] {exc}")
             total_bytes = 0
             unknown = 0
             for name in tag_names:
@@ -1187,9 +1141,7 @@ class MirrorApp(App[None]):
             failures = [item for item in result if item.status == "failed"]
             if failures:
                 for item in failures:
-                    self._write_log(
-                        f"[red]{item.target} import failed for {item.model}:[/] {item.error}"
-                    )
+                    self._write_log(f"[red]{item.target} import failed for {item.model}:[/] {item.error}")
                 self.notify(
                     f"{len(failures)} import(s) failed",
                     title="Import incomplete",
@@ -1248,9 +1200,7 @@ class MirrorApp(App[None]):
         self.busy = True
         try:
             results = await self.service.restore_mirror(archive, progress=self._on_progress)
-            self._write_log(
-                f"[green]Restored {len(results)} tag(s) from {archive}[/]"
-            )
+            self._write_log(f"[green]Restored {len(results)} tag(s) from {archive}[/]")
             self.notify(f"Restored {len(results)} tag(s) from backup")
             await self._load_data()
         except Exception as exc:
@@ -1274,9 +1224,7 @@ class MirrorApp(App[None]):
             task[1] = event.total
             total = sum(item[1] for item in self._progress_tasks.values())
             completed = sum(item[0] for item in self._progress_tasks.values())
-            self.query_one("#progress", ProgressBar).update(
-                total=max(1, total), progress=completed
-            )
+            self.query_one("#progress", ProgressBar).update(total=max(1, total), progress=completed)
         if event.message and event.completed == event.total:
             self._set_status(event.message)
             self._write_log(event.message)

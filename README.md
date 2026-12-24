@@ -49,9 +49,9 @@ reach each selected daemon; the targets do not need internet access.
 
 Ollama Mirror is **not an OCI registry** and targets do not pull from it
 directly. It orchestrates blob upload and model creation through each daemon's
-API. For remote LAN API access, put the unauthenticated service behind an
-authenticated TLS reverse proxy or equivalent network access control; do not
-expose it directly to an untrusted network.
+API. Remote LAN clients must use the generated admin key as an API Bearer
+credential. Use TLS (normally through a reverse proxy) so keys, sessions and
+model operations are not sent in plaintext.
 
 ## Features
 
@@ -62,6 +62,8 @@ expose it directly to an untrusted network.
   can be toggled with `C`.
 - Mirror models directly from the Ollama registry (the daemon is not required
   and models are not duplicated in its storage).
+- Preflight downloads against free disk space, accounting for existing and
+  partially downloaded blobs and a configurable safety reserve.
 - Content-addressed, deduplicated storage with resumable downloads and
   SHA-256 verification.
 - Restore models into any reachable Ollama daemon without internet access and
@@ -188,10 +190,10 @@ docker compose --profile cli run --rm cli mirror import qwen3:4b
 `OLLAMA_MIRROR_HOST_DIR` defaults to `./data/ollama_mirror`. Create that
 directory before starting the container and set
 `OLLAMA_MIRROR_UID`/`OLLAMA_MIRROR_GID` to its owner (`id -u`, `id -g`) so the
-container can write to it. The WebUI requires an admin login, but the legacy
-API routes have no authentication; the Compose file binds the combined service
-to localhost. Do not expose it on a public interface without protecting both
-with authentication and TLS.
+container can write to it. The WebUI requires an admin login and legacy API
+routes require the same generated key as a Bearer credential. The Compose file
+binds the combined service to localhost. Use TLS before exposing it to a LAN or
+public interface.
 
 Without Compose:
 
@@ -501,10 +503,10 @@ failed logins are rate-limited. The database is mode `0600` inside a mode `0700`
 state directory. Sessions expire after 12 hours by default.
 
 Set `webui_enabled = false` to disable the interface. When running behind an
-HTTPS reverse proxy, set `webui_cookie_secure = true`. **The WebUI login does
-not add authentication to the legacy `/api/v1` routes.** Keep the service on
-localhost by default; for LAN access, protect both the WebUI and legacy API
-with an authenticated TLS reverse proxy or equivalent network controls.
+HTTPS reverse proxy, set `webui_cookie_secure = true`. The same generated admin
+key authenticates both the WebUI and legacy API Bearer requests. Authentication
+is enabled by default; disabling API authentication on a non-loopback bind
+requires the explicit unsafe `api_allow_insecure_remote = true` override.
 
 ## API service
 
@@ -513,34 +515,38 @@ ollama-mirror serve                 # http://127.0.0.1:8765
 # OpenAPI docs: http://127.0.0.1:8765/docs
 ```
 
-Examples:
+Examples (use the generated admin key from the first service log):
 
 ```bash
+export OLLAMA_MIRROR_ADMIN_KEY='replace-with-the-generated-key'
+alias ollama-mirror-api='curl -H "Authorization: Bearer $OLLAMA_MIRROR_ADMIN_KEY"'
+
 curl http://127.0.0.1:8765/health
-curl 'http://127.0.0.1:8765/api/v1/catalog/models?text=qwen&max_size_gb=16'
-curl -X POST http://127.0.0.1:8765/api/v1/mirror/pull \
+ollama-mirror-api 'http://127.0.0.1:8765/api/v1/catalog/models?text=qwen&max_size_gb=16'
+ollama-mirror-api -X POST http://127.0.0.1:8765/api/v1/mirror/pull \
   -H 'content-type: application/json' \
   -d '{"models": ["qwen3:4b"]}'
-curl http://127.0.0.1:8765/api/v1/jobs
+ollama-mirror-api http://127.0.0.1:8765/api/v1/jobs
 
 # Configured deployments and their live status
-curl http://127.0.0.1:8765/api/v1/ollama/deployments
+ollama-mirror-api http://127.0.0.1:8765/api/v1/ollama/deployments
 
 # Import from the mirror into selected deployments
-curl -X POST http://127.0.0.1:8765/api/v1/mirror/import \
+ollama-mirror-api -X POST http://127.0.0.1:8765/api/v1/mirror/import \
   -H 'content-type: application/json' \
   -d '{"models": ["qwen3:4b"], "targets": ["office", "edge"]}'
 
 # Models installed in one deployment
-curl 'http://127.0.0.1:8765/api/v1/daemon/models?target=office'
+ollama-mirror-api 'http://127.0.0.1:8765/api/v1/daemon/models?target=office'
 ```
 
 Long-running calls return a job. Poll `GET /api/v1/jobs/{id}` or connect to
 `WS /api/v1/jobs/{id}/events` for progress. Jobs expose aggregate
 `completed_bytes`, `total_bytes`, `bytes_per_second` and `eta_seconds` when
 byte totals are known. Multi-target import/pull results contain per-target
-statuses and errors. The legacy API routes are unauthenticated and bind to
-localhost by default; add authentication/TLS before exposing them.
+statuses and errors. Legacy API routes require `Authorization: Bearer <key>`
+by default, including the jobs WebSocket. Bind to localhost unless remote access
+is required, and use TLS for remote credentials and sessions.
 
 ## Configuration
 
@@ -577,8 +583,11 @@ mirror_dir = "/path/to/ollama_mirror"
 ollama_host = "http://127.0.0.1:11434"
 include_cloud = false
 max_concurrent_downloads = 4
+disk_space_reserve_bytes = 1000000000
 api_host = "127.0.0.1"
 api_port = 8765
+api_auth_required = true
+api_allow_insecure_remote = false
 webui_enabled = true
 webui_session_ttl_hours = 12
 webui_cookie_secure = false
@@ -605,7 +614,10 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
 | `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
+| `OLLAMA_MIRROR_DISK_SPACE_RESERVE_BYTES` | `1000000000` |
 | `OLLAMA_MIRROR_API_HOST` / `OLLAMA_MIRROR_API_PORT` | `127.0.0.1` / `8765` |
+| `OLLAMA_MIRROR_API_AUTH_REQUIRED` | `true` |
+| `OLLAMA_MIRROR_API_ALLOW_INSECURE_REMOTE` | `false` (unsafe override) |
 | `OLLAMA_MIRROR_WEBUI_ENABLED` | `true` |
 | `OLLAMA_MIRROR_WEBUI_SESSION_TTL_HOURS` | `12` |
 | `OLLAMA_MIRROR_WEBUI_COOKIE_SECURE` | `false` |
@@ -662,7 +674,7 @@ flowchart LR
     end
 
     Browser -->|"session cookie + CSRF"| HTTP
-    APIClient -->|"legacy API - unauthenticated"| HTTP
+    APIClient -->|"legacy API - Bearer admin key"| HTTP
     TUI --> Service
     CLI --> Service
     Store --> MirrorDisk
@@ -721,8 +733,8 @@ sequenceDiagram
 ```
 
 The generated key and raw session token are never stored in plaintext. WebUI
-authentication applies only to `/api/v1/webui`; the diagram's legacy API clients
-remain unauthenticated unless protected externally.
+authentication applies only to `/api/v1/webui`; legacy API clients use the same
+generated admin key through HTTP Bearer authentication.
 
 ### Mirror and restore flow
 
@@ -780,7 +792,16 @@ the mirror does not need to be on the same filesystem as the daemon.
 pytest
 ruff check .
 mypy src
+
+# Install equivalent local Git hooks
+pre-commit install
+pre-commit run --all-files
+
+# Build both wheel and source distribution
+python -m build
 ```
+
+`make hooks` installs the hooks and `make build` builds release artifacts.
 
 ### WebUI development server
 
@@ -805,8 +826,19 @@ OLLAMA_MIRROR_OLLAMA_HOST=http://192.168.1.20:11434 ./scripts/dev-webui.sh
 
 Python changes trigger auto-reload. HTML, CSS and JavaScript changes require
 only a browser refresh. Set `OLLAMA_MIRROR_DEV_DIR` to use a different isolated
-data directory. The script binds to localhost by default; do not expose the
-legacy unauthenticated API on an untrusted network.
+data directory. The script binds to localhost by default. Remote development
+requires an explicit `--host` override; use TLS before sending admin keys over
+an untrusted network.
+
+### Release automation
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`. The workflow runs lint,
+type checks and tests, verifies that the tag matches `ollama_mirror.__version__`,
+builds and uploads the wheel/sdist, publishes the image to GHCR, and creates a
+GitHub release containing the Python artifacts. Mark `v0.0.1` as a pre-release
+when reviewing the generated release. See
+[docs/release-checklist.md](docs/release-checklist.md) for the manual acceptance
+checklist and completed real-model test.
 
 See [AGENTS.md](AGENTS.md) for architecture and contribution conventions and
 [TODO.md](TODO.md) for the development roadmap.
