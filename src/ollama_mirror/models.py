@@ -72,6 +72,32 @@ class CatalogModel(BaseModel):
         return (min(sizes), max(sizes)) if sizes else None
 
 
+class OllamaDeployment(BaseModel):
+    """A named Ollama daemon that can load models from the mirror."""
+
+    name: str
+    host: str
+    is_default: bool = False
+
+
+class OllamaDeploymentStatus(OllamaDeployment):
+    """Configuration and connectivity for one Ollama deployment."""
+
+    available: bool | None = None
+    version: str | None = None
+    model_count: int | None = None
+    error: str | None = None
+
+
+class OllamaOperationResult(BaseModel):
+    """Outcome of an import or pull against one named deployment."""
+
+    target: str
+    model: str
+    status: Literal["exists", "created", "pulled", "failed"]
+    error: str | None = None
+
+
 class LocalModel(BaseModel):
     """A model currently installed in the Ollama daemon."""
 
@@ -254,6 +280,7 @@ class ProgressEvent(BaseModel):
         "status",
     ] = "status"
     model: str | None = None
+    target: str | None = None
     digest: str | None = None
     completed: int = 0
     total: int = 0

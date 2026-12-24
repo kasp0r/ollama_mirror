@@ -54,7 +54,8 @@ EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("mirror_dir", "Mirror directory"),
     ("ollama_models_dir", "Ollama models directory (optional, for disk usage)"),
     ("include_cloud", "Include :cloud / *-cloud tags"),
-    ("ollama_host", "Ollama daemon URL"),
+    ("ollama_host", "Default Ollama daemon URL"),
+    ("ollama_deployments", "Additional Ollama deployments (name=URL, comma-separated)"),
     ("registry_url", "Registry URL"),
     ("catalog_base_url", "Catalog URL"),
     ("max_concurrent_downloads", "Concurrent downloads"),
@@ -104,6 +105,23 @@ def coerce_value(name: str, value: Any) -> Any:
                 value = [item.strip() for item in text.split(",") if item.strip()]
         else:
             value = [item.strip() for item in text.split(",") if item.strip()]
+    if get_origin(annotation) is dict and isinstance(value, str):
+        text = value.strip()
+        if not text:
+            value = {}
+        elif text.startswith("{"):
+            try:
+                value = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ConfigError(f"Invalid JSON object for {name}: {exc}") from exc
+        else:
+            mapping: dict[str, str] = {}
+            for item in text.split(","):
+                key, separator, item_value = item.strip().partition("=")
+                if not separator or not key or not item_value:
+                    raise ConfigError(f"{name} entries must use name=value syntax")
+                mapping[key] = item_value
+            value = mapping
     try:
         return TypeAdapter(annotation).validate_python(value)
     except ValidationError as exc:
@@ -243,24 +261,30 @@ def _check_url(name: str, value: str) -> ConfigCheck:
     return ConfigCheck(name=name, ok=True, message=value)
 
 
-async def _check_ollama(settings: Settings) -> ConfigCheck:
+async def _check_ollama(
+    settings: Settings, name: str = "Ollama daemon", host: str | None = None
+) -> ConfigCheck:
+    ollama_host = host or settings.ollama_host
     try:
         check_settings = settings.model_copy(
-            update={"request_timeout_seconds": min(settings.request_timeout_seconds, 5.0)}
+            update={
+                "ollama_host": ollama_host,
+                "request_timeout_seconds": min(settings.request_timeout_seconds, 5.0),
+            }
         )
         async with OllamaClient(check_settings) as client:
             version = await client.version()
         return ConfigCheck(
-            name="Ollama daemon",
+            name=name,
             ok=True,
-            message=f"{settings.ollama_host} is reachable (version {version})",
+            message=f"{ollama_host} is reachable (version {version})",
         )
     except Exception as exc:
         return ConfigCheck(
-            name="Ollama daemon",
+            name=name,
             ok=False,
             warning=True,
-            message=f"{settings.ollama_host} is unreachable: {exc}",
+            message=f"{ollama_host} is unreachable: {exc}",
         )
 
 
@@ -303,11 +327,17 @@ async def validate_settings(
     checks.append(_check_url("Registry URL", settings.registry_url))
     checks.append(_check_url("Catalog URL", settings.catalog_base_url))
     checks.append(_check_url("Ollama URL", settings.ollama_host))
+    for name, host in settings.ollama_deployments.items():
+        checks.append(_check_url(f"Ollama deployment {name}", host))
 
     if check_network:
         checks.extend(
             await asyncio.gather(
                 _check_ollama(settings),
+                *(
+                    _check_ollama(settings, f"Ollama deployment {name}", host)
+                    for name, host in settings.ollama_deployments.items()
+                ),
                 _check_http("Registry", f"{settings.registry_url.rstrip('/')}/v2/"),
                 _check_http("Catalog", settings.catalog_base_url),
             )

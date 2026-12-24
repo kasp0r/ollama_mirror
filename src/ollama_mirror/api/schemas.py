@@ -10,6 +10,13 @@ class ModelOperationRequest(BaseModel):
     force: bool = False
 
 
+class OllamaOperationRequest(ModelOperationRequest):
+    targets: list[str] = Field(
+        default_factory=list,
+        description="Named Ollama deployments (default: ['default']).",
+    )
+
+
 class VerifyRequest(BaseModel):
     models: list[str] = Field(default_factory=list)
     full: bool = True

@@ -31,6 +31,47 @@ def test_openapi(settings: Settings) -> None:
         assert "/api/v1/mirror/pull" in paths
         assert "/api/v1/mirror/import" in paths
         assert "/api/v1/catalog/models" in paths
+        assert "/api/v1/ollama/deployments" in paths
+
+
+def test_named_deployments_endpoint(settings: Settings) -> None:
+    settings = settings.model_copy(
+        update={"ollama_deployments": {"office": "http://office.test"}}
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        response = client.get("/api/v1/ollama/deployments?check=false")
+        assert response.status_code == 200
+        assert response.json() == [
+            {
+                "name": "default",
+                "host": "http://ollama.test",
+                "is_default": True,
+                "available": None,
+                "version": None,
+                "model_count": None,
+                "error": None,
+            },
+            {
+                "name": "office",
+                "host": "http://office.test",
+                "is_default": False,
+                "available": None,
+                "version": None,
+                "model_count": None,
+                "error": None,
+            },
+        ]
+        assert client.get("/api/v1/config").json()["ollama_deployments"] == {
+            "office": "http://office.test"
+        }
+
+        response = client.post(
+            "/api/v1/mirror/import",
+            json={"models": ["qwen3:4b"], "targets": ["missing"]},
+        )
+        assert response.status_code == 400
+        assert "Unknown Ollama deployment" in response.json()["detail"]
 
 
 def test_invalid_model_reference_returns_400(settings: Settings) -> None:

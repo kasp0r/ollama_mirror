@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from platformdirs import user_config_dir
 from pydantic import Field, field_validator
@@ -52,6 +54,7 @@ class Settings(BaseSettings):
     ollama_models_dir: Path | None = None
     include_cloud: bool = False
     ollama_host: str = Field(default="http://127.0.0.1:11434", min_length=1)
+    ollama_deployments: dict[str, str] = Field(default_factory=dict)
     registry_url: str = Field(default="https://registry.ollama.ai", min_length=1)
     catalog_base_url: str = Field(default="https://ollama.com", min_length=1)
 
@@ -99,6 +102,45 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return Path(value).expanduser()
         return value
+
+    @field_validator("ollama_deployments", mode="before")
+    @classmethod
+    def _parse_ollama_deployments(cls, value: object) -> object:
+        """Accept a TOML table, JSON object or comma-separated name=URL list."""
+        if not isinstance(value, str):
+            return value
+        text = value.strip()
+        if not text:
+            return {}
+        if text.startswith("{"):
+            try:
+                return json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Invalid Ollama deployments JSON: {exc}") from exc
+        deployments: dict[str, str] = {}
+        for item in text.split(","):
+            name, separator, host = item.strip().partition("=")
+            if not separator or not name or not host:
+                raise ValueError(
+                    "Ollama deployments must use name=http://host:port entries"
+                )
+            deployments[name] = host
+        return deployments
+
+    @field_validator("ollama_deployments")
+    @classmethod
+    def _validate_ollama_deployments(cls, value: dict[str, str]) -> dict[str, str]:
+        deployments: dict[str, str] = {}
+        for name, host in value.items():
+            if name == "default":
+                raise ValueError("The Ollama deployment name 'default' is reserved")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+                raise ValueError(f"Invalid Ollama deployment name: {name!r}")
+            parsed = urlparse(host.rstrip("/"))
+            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                raise ValueError(f"Invalid URL for Ollama deployment {name!r}: {host!r}")
+            deployments[name] = host.rstrip("/")
+        return deployments
 
     @field_validator("ollama_host", "registry_url", "catalog_base_url")
     @classmethod

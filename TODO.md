@@ -137,7 +137,11 @@ model using only the TUI, including clear error messages when offline.
 
 - [x] FastAPI app factory, OpenAPI, health/config/status endpoints.
 - [x] Catalog, mirror, daemon and job endpoints.
+- [x] Named Ollama deployment registry, connectivity checks, and target-aware
+      import/pull endpoints with per-target failure isolation.
 - [x] In-memory jobs with polling and WebSocket progress.
+- [ ] Add a TUI deployment selector and an aggregate per-target model view.
+- [ ] Add per-deployment authentication and custom CA support where required.
 - [ ] Persist job history (SQLite) across restarts.
 - [ ] Add job cancellation (`DELETE /api/v1/jobs/{id}`).
 - [ ] Add request validation limits (max models per request, path safety).

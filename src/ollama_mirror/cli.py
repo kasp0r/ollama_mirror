@@ -25,7 +25,7 @@ from .config_service import (
     validate_settings,
     write_config_data,
 )
-from .models import ModelQuery, ProgressEvent, TransferResult, utcnow
+from .models import ModelQuery, OllamaOperationResult, ProgressEvent, TransferResult, utcnow
 from .references import ModelRef
 from .service import MirrorService, parse_refs
 
@@ -88,9 +88,14 @@ def _progress_callback(progress: Progress) -> Any:
             if event.message:
                 progress.console.print(event.message)
             return
-        key = event.digest or event.model or event.kind
+        key = ":".join(
+            part
+            for part in (event.target, event.digest or event.model or event.kind)
+            if part
+        )
         if key not in tasks:
-            description = f"{event.kind} {event.model or ''} {event.digest[:12] if event.digest else ''}".strip()
+            target = f"{event.target} " if event.target else ""
+            description = f"{event.kind} {target}{event.model or ''} {event.digest[:12] if event.digest else ''}".strip()
             tasks[key] = progress.add_task(description, total=event.total or None)
         task = tasks[key]
         if event.total:
@@ -109,6 +114,21 @@ def _new_progress() -> Progress:
         TimeRemainingColumn(),
         console=console,
     )
+
+
+def _print_ollama_results(results: list[OllamaOperationResult]) -> None:
+    """Print per-target outcomes and fail the command if any target failed."""
+    failed = False
+    for item in results:
+        if item.status == "failed":
+            failed = True
+            console.print(
+                f"[red]{item.target} failed:[/] {item.model}: {item.error or 'unknown error'}"
+            )
+        else:
+            console.print(f"[green]{item.target} {item.status}:[/] {item.model}")
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.callback(invoke_without_command=True)
@@ -399,12 +419,18 @@ def mirror_import(
         file_okay=False,
         resolve_path=True,
     ),
+    targets: list[str] | None = typer.Option(
+        None,
+        "--target",
+        "-t",
+        help="Ollama deployment name; repeat for multiple targets (default: default).",
+    ),
 ) -> None:
-    """Restore models from a mirror into the running Ollama daemon (offline)."""
+    """Restore models from a mirror into one or more Ollama daemons (offline)."""
     settings = _settings()
     refs = _parse_refs(models, settings)
 
-    async def run() -> list[dict[str, Any]]:
+    async def run() -> list[OllamaOperationResult]:
         service = MirrorService(settings)
         with _new_progress() as progress:
             return await service.import_to_ollama(
@@ -412,11 +438,10 @@ def mirror_import(
                 progress=_progress_callback(progress),
                 force=force,
                 source_mirror=from_mirror,
+                targets=targets,
             )
 
-    result = _run(run())
-    for item in result:
-        console.print(f"[green]{item['status']}:[/] {item['model']}")
+    _print_ollama_results(_run(run()))
 
 
 @mirror_app.command("backup")
@@ -459,38 +484,46 @@ def mirror_restore(
     into_ollama: bool = typer.Option(
         False,
         "--into-ollama",
-        help="After restoring into the mirror, load the models into the Ollama daemon.",
+        help="After restoring into the mirror, load the models into Ollama.",
+    ),
+    targets: list[str] | None = typer.Option(
+        None,
+        "--target",
+        "-t",
+        help="Ollama deployment name for --into-ollama; repeat for multiple targets.",
     ),
 ) -> None:
     """Restore models from a backup archive into the local mirror.
 
     This does not require internet access. Use --into-ollama to also load the
-    restored models into a running Ollama daemon.
+    restored models into one or more running Ollama daemons.
     """
     settings = _settings()
     refs = _parse_refs(models, settings) if models else None
 
-    async def run() -> tuple[list[TransferResult], list[dict[str, Any]]]:
+    async def run() -> tuple[list[TransferResult], list[OllamaOperationResult]]:
         service = MirrorService(settings)
         with _new_progress() as progress:
             results = await service.restore_mirror(
                 archive, refs, force=force, progress=_progress_callback(progress)
             )
-            loaded: list[dict[str, Any]] = []
+            loaded: list[OllamaOperationResult] = []
             if into_ollama and results:
                 load_refs = _parse_refs(
                     [item.reference or item.model for item in results], settings
                 )
                 loaded = await service.import_to_ollama(
-                    load_refs, progress=_progress_callback(progress), force=force
+                    load_refs,
+                    progress=_progress_callback(progress),
+                    force=force,
+                    targets=targets,
                 )
             return results, loaded
 
     results, loaded = _run(run())
     for item in results:
         console.print(f"[green]{item.status}:[/] {item.model}")
-    for loaded_item in loaded:
-        console.print(f"[green]ollama {loaded_item['status']}:[/] {loaded_item['model']}")
+    _print_ollama_results(loaded)
 
 
 @mirror_app.command("copy")
@@ -567,12 +600,37 @@ def mirror_remove(
 
 
 # -------------------------------------------------------------------- daemon
-@daemon_app.command("list")
-def daemon_list() -> None:
-    """List models installed in the Ollama daemon."""
+@daemon_app.command("targets")
+def daemon_targets() -> None:
+    """List configured Ollama deployments and their connectivity."""
     settings = _settings()
-    models = _run(MirrorService(settings).daemon_models())
-    table = Table(title=f"Ollama daemon: {settings.ollama_host}")
+    statuses = _run(MirrorService(settings).deployment_statuses())
+    table = Table(title="Ollama deployments")
+    for column in ("Name", "Host", "Available", "Version", "Models", "Error"):
+        table.add_column(column)
+    for item in statuses:
+        table.add_row(
+            item.name + (" (default)" if item.is_default else ""),
+            item.host,
+            "yes" if item.available else "no",
+            item.version or "-",
+            str(item.model_count) if item.model_count is not None else "-",
+            item.error or "-",
+        )
+    console.print(table)
+
+
+@daemon_app.command("list")
+def daemon_list(
+    target: str | None = typer.Option(
+        None, "--target", "-t", help="Ollama deployment name (default: default)."
+    ),
+) -> None:
+    """List models installed in one Ollama deployment."""
+    settings = _settings()
+    service = MirrorService(settings)
+    models = _run(service.daemon_models(target=target))
+    table = Table(title=f"Ollama daemon: {service.ollama_host_for(target)}")
     for column in ("Model", "Size", "Parameters", "Quantization", "Family", "Modified"):
         table.add_column(column)
     for model in models:
@@ -588,16 +646,25 @@ def daemon_list() -> None:
 
 
 @daemon_app.command("pull")
-def daemon_pull(models: list[str] = typer.Argument(..., help="Models to pull via the daemon.")) -> None:
-    """Ask the Ollama daemon to pull models (requires internet)."""
+def daemon_pull(
+    models: list[str] = typer.Argument(..., help="Models to pull via the daemon."),
+    targets: list[str] | None = typer.Option(
+        None,
+        "--target",
+        "-t",
+        help="Ollama deployment name; repeat for multiple targets (default: default).",
+    ),
+) -> None:
+    """Ask selected Ollama daemons to pull models (requires internet)."""
     settings = _settings()
 
-    async def run() -> None:
+    async def run() -> list[OllamaOperationResult]:
         with _new_progress() as progress:
-            await MirrorService(settings).daemon_pull(models, progress=_progress_callback(progress))
+            return await MirrorService(settings).daemon_pull(
+                models, progress=_progress_callback(progress), targets=targets
+            )
 
-    _run(run())
-    console.print("[green]Done[/]")
+    _print_ollama_results(_run(run()))
 
 
 def main() -> None:
