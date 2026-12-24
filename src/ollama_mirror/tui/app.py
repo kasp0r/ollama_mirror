@@ -1182,7 +1182,19 @@ class MirrorApp(App[None]):
         try:
             self._write_log(f"Importing {', '.join(ref.display_name for ref in refs)}")
             result = await self.service.import_to_ollama(refs, progress=self._on_progress)
-            self._write_log(f"[green]Import finished:[/] {result}")
+            failures = [item for item in result if item.status == "failed"]
+            if failures:
+                for item in failures:
+                    self._write_log(
+                        f"[red]{item.target} import failed for {item.model}:[/] {item.error}"
+                    )
+                self.notify(
+                    f"{len(failures)} import(s) failed",
+                    title="Import incomplete",
+                    severity="error",
+                )
+            else:
+                self._write_log(f"[green]Import finished:[/] {len(result)} model(s)")
             await self._load_data()
         except Exception as exc:
             self._write_log(f"[red]Import failed:[/] {exc}")

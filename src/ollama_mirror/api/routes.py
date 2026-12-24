@@ -11,9 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from ..config import config_file_path
 from ..config_service import env_overrides
 from ..jobs import JobManager
-from ..models import Job, ModelQuery, is_cloud_tag_name
+from ..models import Job, ModelQuery, OllamaDeploymentStatus, is_cloud_tag_name
 from ..service import MirrorService, parse_refs
-from .schemas import ModelOperationRequest, RemoveResponse, VerifyRequest
+from .schemas import (
+    ModelOperationRequest,
+    OllamaOperationRequest,
+    RemoveResponse,
+    VerifyRequest,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -38,6 +43,7 @@ async def config(service: MirrorService = Depends(get_service)) -> dict[str, Any
     return {
         "mirror_dir": str(settings.mirror_dir),
         "ollama_host": settings.ollama_host,
+        "ollama_deployments": settings.ollama_deployments,
         "registry_url": settings.registry_url,
         "catalog_base_url": settings.catalog_base_url,
         "config_file": str(path),
@@ -130,15 +136,21 @@ async def mirror_pull(
 
 @router.post("/mirror/import", response_model=Job)
 async def mirror_import(
-    body: ModelOperationRequest,
+    body: OllamaOperationRequest,
     service: MirrorService = Depends(get_service),
     jobs: JobManager = Depends(get_jobs),
 ) -> Job:
     refs = parse_refs(body.models, service.settings)
+    targets = service.resolve_ollama_targets(body.targets)
 
     async def runner(context: Any) -> dict[str, Any]:
-        result = await service.import_to_ollama(refs, progress=context.progress_callback, force=body.force)
-        return {"models": result}
+        result = await service.import_to_ollama(
+            refs,
+            progress=context.progress_callback,
+            force=body.force,
+            targets=targets,
+        )
+        return {"models": [item.model_dump(mode="json") for item in result]}
 
     return await jobs.submit("mirror.import", [ref.display_name for ref in refs], runner)
 
@@ -175,21 +187,42 @@ async def mirror_remove(
 
 
 # -------------------------------------------------------------------- daemon
+@router.get("/ollama/deployments")
+async def ollama_deployments(
+    check: bool = True,
+    service: MirrorService = Depends(get_service),
+) -> list[dict[str, Any]]:
+    if check:
+        statuses = await service.deployment_statuses()
+        return [item.model_dump(mode="json") for item in statuses]
+    return [
+        OllamaDeploymentStatus(**item.model_dump()).model_dump(mode="json")
+        for item in service.ollama_deployments()
+    ]
+
+
 @router.get("/daemon/models")
-async def daemon_models(service: MirrorService = Depends(get_service)) -> list[dict[str, Any]]:
-    models = await service.daemon_models()
+async def daemon_models(
+    target: str | None = None,
+    service: MirrorService = Depends(get_service),
+) -> list[dict[str, Any]]:
+    models = await service.daemon_models(target=target)
     return [model.model_dump(mode="json") for model in models]
 
 
 @router.post("/daemon/pull", response_model=Job)
 async def daemon_pull(
-    body: ModelOperationRequest,
+    body: OllamaOperationRequest,
     service: MirrorService = Depends(get_service),
     jobs: JobManager = Depends(get_jobs),
 ) -> Job:
+    targets = service.resolve_ollama_targets(body.targets)
+
     async def runner(context: Any) -> dict[str, Any]:
-        await service.daemon_pull(body.models, progress=context.progress_callback)
-        return {"models": body.models}
+        result = await service.daemon_pull(
+            body.models, progress=context.progress_callback, targets=targets
+        )
+        return {"models": [item.model_dump(mode="json") for item in result]}
 
     return await jobs.submit("daemon.pull", body.models, runner)
 

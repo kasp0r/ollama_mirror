@@ -133,7 +133,14 @@ async def test_import_from_shared_mirror(settings: Settings, tmp_path: Path) -> 
 
     service = MirrorService(target_settings)
     result = await service.import_to_ollama([ref], source_mirror=settings.mirror_dir)
-    assert result == [{"status": "created", "model": "qwen3:4b"}]
+    assert [item.model_dump() for item in result] == [
+        {
+            "target": "default",
+            "status": "created",
+            "model": "qwen3:4b",
+            "error": None,
+        }
+    ]
     assert source.verify()[0].ok
 
 

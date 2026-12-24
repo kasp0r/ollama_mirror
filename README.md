@@ -7,8 +7,9 @@
 > affiliated with, endorsed by, or maintained by Ollama or any model publisher.
 > Use it at your own risk. See [DISCLAIMER.md](DISCLAIMER.md).
 
-Mirror the [Ollama open model library](https://ollama.com/library) to local
-storage and restore models into an Ollama daemon when you are offline.
+Mirror the [Ollama open model library](https://ollama.com/library) to central
+local storage and restore models into one or more Ollama deployments when you
+are offline.
 
 The default mirror location is **`./data/ollama_mirror`** (the same example
 used in `.env.example`) and is configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
@@ -27,6 +28,9 @@ Change it to a location suitable for your system.
   SHA-256 verification.
 - Restore models into any reachable Ollama daemon without internet access and
   without write access to the daemon's model directory.
+- Configure multiple named Ollama deployments, check their connectivity, and
+  import the same mirrored tags to selected targets. An offline target is
+  reported independently and does not block the others.
 - Back up models to portable archives, restore them on another machine, or
   copy/load them directly from another mirror directory (for example a USB
   disk or network share).
@@ -75,6 +79,38 @@ ollama-mirror mirror verify
 ollama-mirror mirror import qwen3:4b
 ollama run qwen3:4b
 ```
+
+## Multiple Ollama deployments
+
+`ollama_host` remains the **`default`** deployment for backward compatibility.
+Add other local or remote daemons as named targets in `config.toml`:
+
+```toml
+ollama_host = "http://127.0.0.1:11434"
+
+[ollama_deployments]
+office = "http://192.168.1.20:11434"
+edge = "https://ollama.edge.example"
+```
+
+Then select targets explicitly in the CLI (repeat `--target` as needed):
+
+```bash
+# Check every configured deployment
+ollama-mirror daemon targets
+
+# Inspect one deployment
+ollama-mirror daemon list --target office
+
+# Load from the central mirror into two daemons; no internet is required
+ollama-mirror mirror import qwen3:4b --target office --target edge
+```
+
+Imports and daemon pulls return a result for every target/model pair. A failed
+or offline deployment does not stop operations against the other targets, and
+the CLI exits nonzero if any target fails. Without `--target`, operations use
+only `default`. The TUI currently displays and imports into the default
+deployment; target selection is available through the CLI and HTTP API.
 
 ## Docker
 
@@ -383,11 +419,23 @@ curl -X POST http://127.0.0.1:8765/api/v1/mirror/pull \
   -H 'content-type: application/json' \
   -d '{"models": ["qwen3:4b"]}'
 curl http://127.0.0.1:8765/api/v1/jobs
+
+# Configured deployments and their live status
+curl http://127.0.0.1:8765/api/v1/ollama/deployments
+
+# Import from the mirror into selected deployments
+curl -X POST http://127.0.0.1:8765/api/v1/mirror/import \
+  -H 'content-type: application/json' \
+  -d '{"models": ["qwen3:4b"], "targets": ["office", "edge"]}'
+
+# Models installed in one deployment
+curl 'http://127.0.0.1:8765/api/v1/daemon/models?target=office'
 ```
 
 Long-running calls return a job. Poll `GET /api/v1/jobs/{id}` or connect to
-`WS /api/v1/jobs/{id}/events` for progress. The service is unauthenticated and
-binds to localhost by default; add authentication/TLS before exposing it.
+`WS /api/v1/jobs/{id}/events` for progress. Multi-target import/pull job
+results contain per-target statuses and errors. The service is unauthenticated
+and binds to localhost by default; add authentication/TLS before exposing it.
 
 ## Configuration
 
@@ -411,6 +459,7 @@ ollama-mirror config show
 ollama-mirror config set mirror_dir=/path/to/ollama_mirror \
   max_concurrent_downloads=4
 ollama-mirror config set api_cors_origins=https://one.example,https://two.example
+ollama-mirror config set ollama_deployments=office=http://192.168.1.20:11434,edge=https://ollama.edge.example
 ollama-mirror config unset max_concurrent_downloads
 ollama-mirror config validate            # schema, paths and connectivity
 ollama-mirror config validate --offline  # skip network checks
@@ -425,6 +474,10 @@ include_cloud = false
 max_concurrent_downloads = 4
 api_host = "127.0.0.1"
 api_port = 8765
+
+[ollama_deployments]
+office = "http://192.168.1.20:11434"
+edge = "https://ollama.edge.example"
 ```
 
 Precedence, highest first: constructor arguments, environment variables,
@@ -438,7 +491,8 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
 | `OLLAMA_MIRROR_INCLUDE_CLOUD` | `false` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
-| `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
+| `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` (the `default` target) |
+| `OLLAMA_MIRROR_OLLAMA_DEPLOYMENTS` | `{}` (JSON object or comma-separated `name=URL` entries) |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
 | `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
@@ -446,9 +500,10 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 
 ## Architecture
 
-Ollama Mirror sits between online model sources and local storage. It keeps
-its own content-addressed mirror and talks to the Ollama daemon through its
-HTTP API; it never writes directly to the daemon's model directory.
+Ollama Mirror sits between online model sources, its own content-addressed
+storage, and any number of Ollama deployments. The FastAPI service and CLI can
+select named daemons independently; restores always use the Ollama HTTP API
+and never write directly to a daemon's model directory.
 
 ```mermaid
 flowchart LR
@@ -473,8 +528,9 @@ flowchart LR
 
     subgraph Local["Local machine or LAN"]
         MirrorDisk[("Mirror disk<br/>./data/ollama_mirror")]
-        Daemon["Ollama daemon<br/>HTTP API :11434"]
-        OllamaDisk[("Ollama model disk<br/>configured model store")]
+        Default["default Ollama deployment<br/>HTTP API :11434"]
+        Named["Named Ollama deployments<br/>local or remote HTTP APIs"]
+        OllamaDisk[("Ollama model disks<br/>managed by each daemon")]
     end
 
     TUI --> Service
@@ -483,15 +539,17 @@ flowchart LR
     Service --> Registry
     Service --> Catalog
     Store --> MirrorDisk
-    Service -->|"offline restore: upload blobs + create"| Daemon
-    Service -->|"optional online pull"| Daemon
-    Daemon -->|"manages"| OllamaDisk
+    Service -->|"offline restore: upload blobs + create"| Default
+    Service -->|"offline restore to selected targets"| Named
+    Service -->|"optional online pull"| Default
+    Default -->|"manages"| OllamaDisk
+    Named -->|"manage"| OllamaDisk
 ```
 
-The mirror disk and the Ollama model disk can be the same filesystem or
-separate disks. The TUI reports used/available space for both. Because
-restores use the Ollama API, the daemon can run as another user, in a
-container, or on another machine.
+The mirror disk and Ollama model disks can be the same filesystem or separate
+machines. The TUI reports local disk usage where available; remote daemon disk
+usage is not inferred. Because restores use the Ollama API, each daemon can
+run as another user, in a container, or on another machine.
 
 ### Mirror and restore flow
 

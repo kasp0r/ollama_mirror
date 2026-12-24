@@ -59,6 +59,8 @@ class ConfigScreen(ModalScreen[bool]):
                     value = self.values.get(name, "")
                     if isinstance(value, list):
                         value = ", ".join(str(item) for item in value)
+                    elif isinstance(value, dict):
+                        value = ", ".join(f"{key}={item}" for key, item in value.items())
                     yield Label(f"{label} ({name})", classes="config-label")
                     yield Input(value=str(value), id=f"cfg-{name}")
             with Horizontal(id="config-buttons"):

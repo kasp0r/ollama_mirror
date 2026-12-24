@@ -59,6 +59,33 @@ def test_settings_accepts_comma_separated_cors_and_log_level(
     assert settings.log_level == "DEBUG"
 
 
+def test_named_ollama_deployments_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv(CONFIG_FILE_ENV, str(path))
+    write_config_data(
+        {
+            "ollama_deployments": (
+                "office=http://office.test:11434,edge=https://edge.test/"
+            )
+        },
+        path=path,
+    )
+    assert read_config_data(path)["ollama_deployments"] == {
+        "office": "http://office.test:11434",
+        "edge": "https://edge.test",
+    }
+    settings = Settings()
+    assert settings.ollama_deployments["office"] == "http://office.test:11434"
+    assert settings.ollama_deployments["edge"] == "https://edge.test"
+
+    with pytest.raises(ConfigError, match="reserved"):
+        write_config_data(
+            {"ollama_deployments": "default=http://other.test"}, path=path
+        )
+
+
 def test_write_merges_and_backs_up(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     write_config_data({"max_concurrent_downloads": 2}, path=path)

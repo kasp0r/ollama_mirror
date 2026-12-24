@@ -17,7 +17,11 @@ It is a Python 3.11+ project with three front-ends over one service layer:
 
 1. A Textual TUI (`ollama-mirror tui`)
 2. A Typer CLI (`ollama-mirror ...`)
-3. A FastAPI service (`ollama-mirror serve`)
+3. A FastAPI service (`ollama-mirror serve`) that can restore the central
+   mirror into multiple named Ollama deployments.
+
+The TUI currently operates on the `default` deployment. The CLI and API can
+select one or more named targets; an offline target must not block the others.
 
 A future MCP server should call the same service layer or the HTTP API.
 
@@ -35,7 +39,8 @@ src/ollama_mirror/
                      (stats include disk used/free and mirror blob usage)
   catalog.py         Ollama library scraper/cache and catalog filtering
                      (cloud tags are excluded unless include_cloud is set)
-  service.py         MirrorService - business logic shared by all front-ends
+  service.py         MirrorService - business logic shared by all front-ends;
+                     resolves named Ollama targets and isolates target failures
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
   tui/               Textual UI (tree explorer with lazy-loaded tag leaves,
@@ -55,8 +60,10 @@ LICENSE / DISCLAIMER.md / SECURITY.md / CONTRIBUTING.md
 - **Mirror:** registry manifest -> download config/layers by digest -> verify
   SHA-256 -> write blob + manifest -> update `mirror-index.json` under lock.
 - **Offline import:** read mirrored manifest -> upload missing blobs to the
-  daemon (`POST /api/blobs/<digest>`) -> create model (`POST /api/create`).
-  This deliberately does **not** write to the daemon's model directory.
+  selected daemon(s) (`POST /api/blobs/<digest>`) -> create model
+  (`POST /api/create`). `ollama_host` is the `default` target and
+  `ollama_deployments` maps additional names to daemon URLs. This deliberately
+  does **not** write to any daemon's model directory.
 - **Backup/sharing:** `mirror backup` writes a tar archive containing an index,
   manifests and blobs. `mirror restore` validates and merges it into a mirror;
   `mirror copy --from` copies from another mirror directory. `mirror import
@@ -174,7 +181,8 @@ docker compose --profile cli run --rm cli mirror list
 | `OLLAMA_MIRROR_OLLAMA_MODELS_DIR` | auto-detect `~/.ollama/models` |
 | `OLLAMA_MIRROR_INCLUDE_CLOUD` | `false` |
 | `OLLAMA_MIRROR_CONFIG_FILE` | `~/.config/ollama-mirror/config.toml` |
-| `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` |
+| `OLLAMA_MIRROR_OLLAMA_HOST` | `http://127.0.0.1:11434` (`default` target) |
+| `OLLAMA_MIRROR_OLLAMA_DEPLOYMENTS` | `{}` (JSON object or comma-separated `name=URL`) |
 | `OLLAMA_MIRROR_REGISTRY_URL` | `https://registry.ollama.ai` |
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
 | `OLLAMA_MIRROR_API_HOST` / `_PORT` | `127.0.0.1` / `8765` |

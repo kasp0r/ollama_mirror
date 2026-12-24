@@ -7,6 +7,7 @@ business logic here prevents the three front-ends from drifting apart.
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,9 @@ from .models import (
     MirrorStats,
     ModelQuery,
     ModelTag,
+    OllamaDeployment,
+    OllamaDeploymentStatus,
+    OllamaOperationResult,
     ProgressEvent,
     TransferResult,
     VerificationResult,
@@ -36,19 +40,101 @@ class MirrorService:
         self.store = MirrorStore(settings)
         self.catalog = OllamaCatalog(settings)
 
+    # ------------------------------------------------------------- deployments
+    def ollama_deployments(self) -> list[OllamaDeployment]:
+        """Return the default daemon followed by all named deployments."""
+        return [
+            OllamaDeployment(
+                name="default", host=self.settings.ollama_host, is_default=True
+            ),
+            *[
+                OllamaDeployment(name=name, host=host)
+                for name, host in self.settings.ollama_deployments.items()
+            ],
+        ]
+
+    def resolve_ollama_targets(self, targets: list[str] | None = None) -> list[str]:
+        """Resolve operation targets, defaulting to the original local daemon."""
+        available = {deployment.name for deployment in self.ollama_deployments()}
+        names = list(dict.fromkeys(targets or ["default"]))
+        unknown = sorted(set(names) - available)
+        if unknown:
+            raise ValueError(
+                f"Unknown Ollama deployment(s): {', '.join(unknown)}. "
+                f"Available: {', '.join(sorted(available))}"
+            )
+        return names
+
+    def ollama_host_for(self, target: str | None = None) -> str:
+        name = self.resolve_ollama_targets([target] if target else None)[0]
+        return next(
+            deployment.host
+            for deployment in self.ollama_deployments()
+            if deployment.name == name
+        )
+
+    def _ollama_client(self, target: str | None = None) -> OllamaClient:
+        host = self.ollama_host_for(target)
+        return OllamaClient(self.settings.model_copy(update={"ollama_host": host}))
+
+    @staticmethod
+    def _target_progress(
+        progress: ProgressCallback | None, target: str
+    ) -> ProgressCallback | None:
+        if progress is None:
+            return None
+
+        def callback(event: ProgressEvent) -> None:
+            message = f"[{target}] {event.message}" if event.message else event.message
+            progress(event.model_copy(update={"target": target, "message": message}))
+
+        return callback
+
+    async def deployment_statuses(
+        self, targets: list[str] | None = None
+    ) -> list[OllamaDeploymentStatus]:
+        """Check configured deployments concurrently without failing the others."""
+        deployments = self.ollama_deployments()
+        if targets:
+            selected = set(self.resolve_ollama_targets(targets))
+            deployments = [item for item in deployments if item.name in selected]
+
+        async def check(deployment: OllamaDeployment) -> OllamaDeploymentStatus:
+            try:
+                async with self._ollama_client(deployment.name) as client:
+                    version = await client.version()
+                    models = await client.list_models()
+                return OllamaDeploymentStatus(
+                    **deployment.model_dump(),
+                    available=True,
+                    version=version,
+                    model_count=len(models),
+                )
+            except (OllamaError, OSError, ValueError) as exc:
+                return OllamaDeploymentStatus(
+                    **deployment.model_dump(), available=False, error=str(exc)
+                )
+
+        return list(await asyncio.gather(*(check(item) for item in deployments)))
+
     # ------------------------------------------------------------------ status
     async def status(self) -> dict[str, Any]:
-        daemon: dict[str, Any] = {"available": False, "host": self.settings.ollama_host}
-        try:
-            async with OllamaClient(self.settings) as client:
-                daemon["version"] = await client.version()
-                daemon["available"] = True
-                daemon["models"] = len(await client.list_models())
-        except (OllamaError, OSError, ValueError) as exc:
-            daemon["error"] = str(exc)
-        stats = await asyncio.to_thread(self.store.stats)
+        statuses, stats = await asyncio.gather(
+            self.deployment_statuses(), asyncio.to_thread(self.store.stats)
+        )
+        default = next(item for item in statuses if item.is_default)
+        daemon: dict[str, Any] = {
+            "available": default.available,
+            "host": default.host,
+            "models": default.model_count,
+        }
+        if default.version is not None:
+            daemon["version"] = default.version
+        if default.error is not None:
+            daemon["error"] = default.error
         return {
             "daemon": daemon,
+            "deployments": [item.model_dump(mode="json") for item in statuses],
             "mirror": stats.model_dump(),
             "registry": self.settings.registry_url,
             "catalog": self.settings.catalog_base_url,
@@ -63,11 +149,8 @@ class MirrorService:
     ) -> list[CatalogModel]:
         models = await self.catalog.get_models(refresh=refresh, sort=sort)
         local: list[LocalModel] = []
-        try:
-            async with OllamaClient(self.settings) as client:
-                local = await client.list_models()
-        except (OllamaError, OSError, ValueError):
-            pass
+        with suppress(OllamaError, OSError, ValueError):
+            local = await self.daemon_models()
         mirrored = await asyncio.to_thread(self.store.list_models)
         return self.catalog.filter_models(models, query or ModelQuery(), mirrored, local)
 
@@ -109,7 +192,13 @@ class MirrorService:
         progress: ProgressCallback | None = None,
         force: bool = False,
         source_mirror: Path | None = None,
-    ) -> list[dict[str, Any]]:
+        targets: list[str] | None = None,
+    ) -> list[OllamaOperationResult]:
+        """Import mirrored models into one or more independent Ollama targets.
+
+        A missing model or an unreachable daemon produces a failed result for
+        that target/model; it does not stop imports to the other deployments.
+        """
         store = self.store
         if source_mirror is not None:
             source_dir = source_mirror.expanduser().resolve()
@@ -117,10 +206,46 @@ class MirrorService:
                 raise MirrorError(f"{source_dir} is not an ollama-mirror directory")
             source_settings = self.settings.model_copy(update={"mirror_dir": source_dir})
             store = MirrorStore(source_settings)
-        results: list[dict[str, Any]] = []
-        async with OllamaClient(self.settings) as client:
-            for ref in refs:
-                results.append(await store.import_model(ref, client, progress=progress, force=force))
+        target_names = self.resolve_ollama_targets(targets)
+        results: list[OllamaOperationResult] = []
+        for target in target_names:
+            target_progress = self._target_progress(progress, target)
+            try:
+                async with self._ollama_client(target) as client:
+                    for ref in refs:
+                        try:
+                            outcome = await store.import_model(
+                                ref, client, progress=target_progress, force=force
+                            )
+                        except (MirrorError, OllamaError, OSError, ValueError) as exc:
+                            results.append(
+                                OllamaOperationResult(
+                                    target=target,
+                                    model=ref.display_name,
+                                    status="failed",
+                                    error=str(exc),
+                                )
+                            )
+                        else:
+                            results.append(
+                                OllamaOperationResult(
+                                    target=target,
+                                    model=ref.display_name,
+                                    status=outcome["status"],
+                                )
+                            )
+            except (OllamaError, OSError, ValueError) as exc:
+                completed = {item.model for item in results if item.target == target}
+                for ref in refs:
+                    if ref.display_name not in completed:
+                        results.append(
+                            OllamaOperationResult(
+                                target=target,
+                                model=ref.display_name,
+                                status="failed",
+                                error=str(exc),
+                            )
+                        )
         return results
 
     async def verify_mirror(
@@ -180,16 +305,53 @@ class MirrorService:
         return removed
 
     # ------------------------------------------------------------------- daemon
-    async def daemon_models(self) -> list[LocalModel]:
-        async with OllamaClient(self.settings) as client:
+    async def daemon_models(self, target: str | None = None) -> list[LocalModel]:
+        async with self._ollama_client(target) as client:
             return await client.list_models()
 
     async def daemon_pull(
-        self, names: list[str], progress: ProgressCallback | None = None
-    ) -> None:
-        async with OllamaClient(self.settings) as client:
-            for name in names:
-                await client.pull(name, progress)
+        self,
+        names: list[str],
+        progress: ProgressCallback | None = None,
+        targets: list[str] | None = None,
+    ) -> list[OllamaOperationResult]:
+        """Ask selected daemons to pull models, isolating target failures."""
+        results: list[OllamaOperationResult] = []
+        for target in self.resolve_ollama_targets(targets):
+            target_progress = self._target_progress(progress, target)
+            try:
+                async with self._ollama_client(target) as client:
+                    for name in names:
+                        try:
+                            await client.pull(name, target_progress)
+                        except (OllamaError, OSError, ValueError) as exc:
+                            results.append(
+                                OllamaOperationResult(
+                                    target=target,
+                                    model=name,
+                                    status="failed",
+                                    error=str(exc),
+                                )
+                            )
+                        else:
+                            results.append(
+                                OllamaOperationResult(
+                                    target=target, model=name, status="pulled"
+                                )
+                            )
+            except (OllamaError, OSError, ValueError) as exc:
+                completed = {item.model for item in results if item.target == target}
+                for name in names:
+                    if name not in completed:
+                        results.append(
+                            OllamaOperationResult(
+                                target=target,
+                                model=name,
+                                status="failed",
+                                error=str(exc),
+                            )
+                        )
+        return results
 
 
 def parse_refs(values: list[str], settings: Settings | None = None) -> list[ModelRef]:
