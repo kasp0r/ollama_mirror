@@ -621,18 +621,33 @@ and never write directly to a daemon's model directory.
 ```mermaid
 flowchart LR
     subgraph Clients["Users and automation"]
+        Browser["Browser<br/>authenticated WebUI"]
         TUI["Textual TUI"]
         CLI["Typer CLI"]
-        Web["Authenticated WebUI"]
-        API["FastAPI service<br/>future MCP"]
+        APIClient["API clients<br/>future MCP"]
     end
 
-    subgraph App["Ollama Mirror"]
-        Service["MirrorService"]
-        Store["Mirror store<br/>index, manifests, blobs"]
-        Config["Configuration<br/>env, .env, TOML"]
-        Config --> Service
+    subgraph App["Ollama Mirror process"]
+        HTTP["FastAPI<br/>legacy API + WebUI routes"]
+        Jobs["JobManager<br/>bytes, bandwidth and ETA"]
+        Service["MirrorService<br/>target resolution and failure isolation"]
+        Store["Mirror store<br/>index, manifests and blobs"]
+        State["WebUIState<br/>authentication, sessions and audit"]
+        Config["Configuration<br/>env, .env and TOML"]
+
+        HTTP -->|"operation jobs"| Jobs
+        Jobs -->|"runners"| Service
+        HTTP -->|"legacy operations"| Service
+        HTTP -->|"WebUI auth and audit"| State
         Service --> Store
+        Config --> HTTP
+        Config --> Service
+        Config --> State
+    end
+
+    subgraph Persistence["Persistent local state"]
+        MirrorDisk[("Mirror disk<br/>./data/ollama_mirror")]
+        StateDB[("state/webui.sqlite3<br/>hashed credentials and sessions<br/>audit history")]
     end
 
     subgraph Online["Internet - needed only for discovery and mirroring"]
@@ -640,23 +655,22 @@ flowchart LR
         Catalog["Ollama library<br/>ollama.com"]
     end
 
-    subgraph Local["Local machine or LAN"]
-        MirrorDisk[("Mirror disk<br/>./data/ollama_mirror")]
-        Default["default Ollama deployment<br/>HTTP API :11434"]
-        Named["Named Ollama deployments<br/>local or remote HTTP APIs"]
+    subgraph Targets["Local or LAN Ollama deployments"]
+        Default["default target<br/>ollama_host"]
+        Named["Named targets<br/>ollama_deployments"]
         OllamaDisk[("Ollama model disks<br/>managed by each daemon")]
     end
 
+    Browser -->|"session cookie + CSRF"| HTTP
+    APIClient -->|"legacy API - unauthenticated"| HTTP
     TUI --> Service
     CLI --> Service
-    Web --> API
-    API --> Service
+    Store --> MirrorDisk
+    State --> StateDB
     Service --> Registry
     Service --> Catalog
-    Store --> MirrorDisk
-    Service -->|"offline restore: upload blobs + create"| Default
-    Service -->|"offline restore to selected targets"| Named
-    Service -->|"optional online pull"| Default
+    Service -->|"offline blob upload + create"| Default
+    Service -->|"offline blob upload + create"| Named
     Default -->|"manages"| OllamaDisk
     Named -->|"manage"| OllamaDisk
 ```
@@ -664,36 +678,92 @@ flowchart LR
 The mirror disk and Ollama model disks can be the same filesystem or separate
 machines. The TUI reports local disk usage where available; remote daemon disk
 usage is not inferred. Because restores use the Ollama API, each daemon can
-run as another user, in a container, or on another machine.
+run as another user, in a container, or on another machine. WebUI credentials,
+sessions and audit history use the separate SQLite state database, not the
+mirror's content index.
+
+### WebUI authentication and operations
+
+```mermaid
+sequenceDiagram
+    actor A as Administrator
+    participant B as Browser
+    participant W as FastAPI WebUI routes
+    participant DB as SQLite WebUI state
+    participant J as JobManager
+    participant S as MirrorService
+
+    A->>B: Open /webui
+    B->>W: GET /webui
+    W-->>B: Local HTML/CSS/JS application
+    A->>B: Submit username + generated admin key
+    B->>W: POST /api/v1/webui/auth/login
+    W->>DB: Load admin salt and PBKDF2 hash
+    W->>W: Check login throttle and verify key
+    W->>DB: Store hashed session token + audit login
+    W-->>B: HttpOnly SameSite cookie + CSRF token
+
+    B->>W: GET tree/jobs with session cookie
+    W->>DB: Validate session and expiry
+    W->>S: Read catalog, mirror and deployment inventories
+    S-->>W: Merged model/tag tree
+    W-->>B: Online, mirror and per-target status
+
+    A->>B: Select tags and mirror/import targets
+    B->>W: POST operation + session cookie + CSRF token
+    W->>DB: Validate session + audit administrative change
+    W->>J: Submit background operation
+    J->>S: Mirror or import selected models
+    J-->>B: Percent, bytes, bandwidth, ETA and per-target results
+    B->>W: GET audit history
+    W->>DB: Read access/change events
+    W-->>B: Persistent audit table
+```
+
+The generated key and raw session token are never stored in plaintext. WebUI
+authentication applies only to `/api/v1/webui`; the diagram's legacy API clients
+remain unauthenticated unless protected externally.
 
 ### Mirror and restore flow
 
 ```mermaid
 sequenceDiagram
-    participant U as User
-    participant M as Ollama Mirror
+    actor U as User
+    participant M as MirrorService
+    participant J as JobManager / progress callback
     participant R as Ollama Registry
     participant MD as Mirror disk
-    participant O as Ollama Daemon
-    participant OD as Ollama model disk
+    participant O as Selected Ollama target
+    participant OD as Target model disk
 
     U->>M: mirror pull model:tag
     M->>R: GET manifest
     R-->>M: manifest, config and layers
     M->>R: GET blobs (resumable)
     R-->>M: blob data
-    M->>M: verify SHA-256 digests
-    M->>MD: write blobs, manifest and index
+    M->>M: Verify SHA-256 digests
+    M->>MD: Atomically write blobs, manifest and index
+    M-->>J: Per-blob download events
+    J-->>U: Aggregate bytes, bandwidth and ETA
 
-    Note over U,OD: Later, with no internet connection
-    U->>M: mirror import model:tag
-    M->>MD: read manifest and blobs
-    M->>O: HEAD /api/blobs/{digest}
-    alt blob is missing
-        M->>O: POST /api/blobs/{digest}
+    Note over U,OD: Later, without internet; the mirror host must reach each target
+    U->>M: mirror import model:tag with one or more targets
+    M->>MD: Read and verify manifest and blobs
+    loop Each selected target independently
+        alt Target is unreachable
+            M-->>J: Failed result for this target only
+        else Target is reachable
+            M->>O: HEAD /api/blobs/{digest}
+            alt Blob is missing
+                M->>O: POST /api/blobs/{digest}
+                M-->>J: Per-target upload events
+            end
+            M->>O: POST /api/create
+            O->>OD: Store the model
+            M-->>J: Created/exists result for this target
+        end
     end
-    M->>O: POST /api/create
-    O->>OD: store the model
+    J-->>U: Per-target outcomes and transfer statistics
 ```
 
 ## How offline restore works
