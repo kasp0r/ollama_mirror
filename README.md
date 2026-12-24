@@ -712,6 +712,32 @@ ruff check .
 mypy src
 ```
 
+### WebUI development server
+
+Run the WebUI against an isolated development mirror and configuration:
+
+```bash
+./scripts/dev-webui.sh
+# Or: make dev-webui
+```
+
+The script uses `.dev/webui`, which is ignored by Git and Docker and does not
+modify your normal mirror or user configuration. It prints the `admin` key on
+the first run and opens the service at `http://127.0.0.1:8765/webui`. State is
+persistent across restarts, so the existing key is retained.
+
+```bash
+./scripts/dev-webui.sh --reset-key          # replace a lost key/revoke sessions
+./scripts/dev-webui.sh --port 8876          # use another port
+./scripts/dev-webui.sh --no-reload          # disable Python auto-reload
+OLLAMA_MIRROR_OLLAMA_HOST=http://192.168.1.20:11434 ./scripts/dev-webui.sh
+```
+
+Python changes trigger auto-reload. HTML, CSS and JavaScript changes require
+only a browser refresh. Set `OLLAMA_MIRROR_DEV_DIR` to use a different isolated
+data directory. The script binds to localhost by default; do not expose the
+legacy unauthenticated API on an untrusted network.
+
 See [AGENTS.md](AGENTS.md) for architecture and contribution conventions and
 [TODO.md](TODO.md) for the development roadmap.
 

@@ -182,6 +182,7 @@ reconnects.
 - [x] Merge online catalog tags, mirror tags and every daemon's installed tags
       into a lazy-loaded tree.
 - [x] Add authenticated mirror/import actions and live bytes, bandwidth and ETA.
+- [x] Add an isolated auto-reloading WebUI development launcher.
 - [ ] Add browser end-to-end tests (Playwright) for login, tree and job views.
 - [ ] Add optional read-only users/roles if multi-user access is needed.
 - [ ] Extend generated-key/Bearer authentication to the legacy API before

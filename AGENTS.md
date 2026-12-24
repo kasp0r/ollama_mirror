@@ -106,6 +106,10 @@ ollama-mirror mirror import qwen3:4b
 ollama-mirror tui
 ollama-mirror serve
 
+# Isolated WebUI development server (persistent .dev/webui state)
+./scripts/dev-webui.sh
+./scripts/dev-webui.sh --reset-key
+
 # Docker (Linux host networking; mirror mounted at /data)
 docker build -t ollama-mirror:local .
 docker compose up -d --build api

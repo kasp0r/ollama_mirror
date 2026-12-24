@@ -1,5 +1,6 @@
 .git
 .github
+.dev/
 .venv
 venv
 .env
