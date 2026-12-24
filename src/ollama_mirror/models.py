@@ -122,6 +122,12 @@ class LocalModel(BaseModel):
         return self.details.get("family")
 
 
+class OllamaDeploymentInventory(OllamaDeploymentStatus):
+    """Connectivity and installed models for one Ollama deployment."""
+
+    models: list[LocalModel] = Field(default_factory=list)
+
+
 class MirrorBlob(BaseModel):
     digest: str
     size: int = 0
@@ -247,6 +253,10 @@ class Job(BaseModel):
     status: JobStatus = JobStatus.pending
     models: list[str] = Field(default_factory=list)
     progress: float = 0.0
+    completed_bytes: int = 0
+    total_bytes: int = 0
+    bytes_per_second: float | None = None
+    eta_seconds: float | None = None
     message: str = ""
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -258,6 +268,10 @@ class JobEvent(BaseModel):
     job_id: str
     status: JobStatus
     progress: float = 0.0
+    completed_bytes: int = 0
+    total_bytes: int = 0
+    bytes_per_second: float | None = None
+    eta_seconds: float | None = None
     message: str = ""
     timestamp: datetime = Field(default_factory=utcnow)
     data: dict[str, Any] = Field(default_factory=dict)

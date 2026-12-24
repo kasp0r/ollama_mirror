@@ -31,6 +31,13 @@ public disclosure.
 
 - The HTTP API has **no authentication** by default. Bind it to localhost or
   put it behind an authenticated, encrypted reverse proxy.
+- The WebUI uses a generated admin key, hashed SQLite credentials and sessions,
+  CSRF-protected mutations, secure response headers and login rate limiting.
+  Its login protects only `/api/v1/webui`; it does **not** secure legacy API
+  routes. Protect the combined service before exposing it to a LAN.
+- The first admin key and keys produced by `webui reset-key` are intentionally
+  printed for the operator. Do not paste them into issues or commit them. Use
+  HTTPS and set `webui_cookie_secure = true` in deployed environments.
 - Treat backup archives and mirror directories as untrusted input. Restore
   validates archive paths and content digests, but archives can still be very
   large.

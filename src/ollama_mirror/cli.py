@@ -38,10 +38,12 @@ catalog_app = typer.Typer(help="Browse and cache the Ollama model catalog.", no_
 mirror_app = typer.Typer(help="Manage the local mirror.", no_args_is_help=True)
 daemon_app = typer.Typer(help="Interact with the Ollama daemon.", no_args_is_help=True)
 config_app = typer.Typer(help="View and validate persistent configuration.", no_args_is_help=True)
+webui_app = typer.Typer(help="Manage WebUI credentials and state.", no_args_is_help=True)
 app.add_typer(catalog_app, name="catalog")
 app.add_typer(mirror_app, name="mirror")
 app.add_typer(daemon_app, name="daemon")
 app.add_typer(config_app, name="config")
+app.add_typer(webui_app, name="webui")
 
 console = Console()
 T = TypeVar("T")
@@ -181,6 +183,30 @@ def serve(
         port=port or settings.api_port,
         log_level=settings.log_level.lower(),
     )
+
+
+# --------------------------------------------------------------------- WebUI
+@webui_app.command("info")
+def webui_info() -> None:
+    """Show the WebUI URL and SQLite state location."""
+    settings = _settings()
+    console.print(f"enabled: {settings.webui_enabled}")
+    console.print(f"URL: http://{settings.api_host}:{settings.api_port}/webui")
+    console.print(f"database: {settings.webui_database}")
+    console.print(f"session lifetime: {settings.webui_session_ttl_hours} hours")
+
+
+@webui_app.command("reset-key")
+def webui_reset_key() -> None:
+    """Generate a replacement admin key and revoke all WebUI sessions."""
+    settings = _settings()
+    from .webui.state import WebUIState
+
+    state = WebUIState(settings)
+    key = state.reset_admin_key()
+    console.print("[green]New WebUI admin key (shown only now):[/]")
+    console.print(f"[bold]{key}[/]")
+    console.print("All existing WebUI sessions have been revoked.")
 
 
 # -------------------------------------------------------------------- config

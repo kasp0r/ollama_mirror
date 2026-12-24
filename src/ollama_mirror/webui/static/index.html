@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Ollama Mirror</title>
+  <link rel="stylesheet" href="/webui/assets/style.css">
+  <script src="/webui/assets/app.js" defer></script>
+</head>
+<body>
+  <main id="login-view" class="login-shell" hidden>
+    <form id="login-form" class="login-card">
+      <div class="brand-mark">OM</div>
+      <h1>Ollama Mirror</h1>
+      <p class="muted">Administrator access</p>
+      <label for="username">Username</label>
+      <input id="username" name="username" value="admin" autocomplete="username" required>
+      <label for="admin-key">Generated admin key</label>
+      <input id="admin-key" name="key" type="password" autocomplete="current-password" required autofocus>
+      <button type="submit" class="primary full">Sign in</button>
+      <p id="login-error" class="error" role="alert"></p>
+      <p class="hint">The first key is printed once in the service or Docker logs. Replace it with <code>ollama-mirror webui reset-key</code>.</p>
+    </form>
+  </main>
+
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div>
+        <h1>Ollama Mirror</h1>
+        <p class="muted">Open model repository and deployment console</p>
+      </div>
+      <div class="account">
+        <span id="account-name"></span>
+        <button id="logout-button" class="secondary">Log out</button>
+      </div>
+    </header>
+
+    <section class="summary-grid">
+      <article class="summary-card"><span>Mirrored tags</span><strong id="stat-models">—</strong></article>
+      <article class="summary-card"><span>Mirror storage</span><strong id="stat-bytes">—</strong></article>
+      <article class="summary-card"><span>Free space</span><strong id="stat-free">—</strong></article>
+      <article class="summary-card"><span>Online families</span><strong id="stat-online">—</strong></article>
+    </section>
+
+    <section class="panel deployment-panel">
+      <div class="panel-heading">
+        <h2>Ollama deployments</h2>
+        <span class="muted">Targets used for offline import</span>
+      </div>
+      <div id="deployment-list" class="deployment-list"></div>
+    </section>
+
+    <div class="workspace">
+      <section class="panel tree-panel">
+        <div class="panel-heading tree-tools">
+          <div>
+            <h2>Model tree</h2>
+            <p class="muted">Online catalog → tags → mirror and daemon status</p>
+          </div>
+          <div class="toolbar">
+            <input id="model-filter" type="search" placeholder="Filter models or tags" aria-label="Filter models or tags">
+            <button id="refresh-button" class="secondary">Refresh</button>
+          </div>
+        </div>
+        <div class="legend">
+          <span class="badge online">Online</span>
+          <span class="badge mirror">Mirror</span>
+          <span class="badge daemon">Ollama target</span>
+          <span>Expand a family to load uncached online tags.</span>
+        </div>
+        <div id="tree-warnings" class="warnings"></div>
+        <div id="model-tree" class="model-tree" aria-live="polite"></div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="panel action-panel">
+          <h2>Selection</h2>
+          <p id="selection-summary" class="selection-summary">0 tags selected</p>
+          <button id="select-visible-button" class="secondary full">Select visible tags</button>
+          <button id="clear-selection-button" class="secondary full">Clear selection</button>
+          <h3>Import targets</h3>
+          <div id="target-selection" class="target-selection"></div>
+          <button id="mirror-button" class="primary full">Mirror selected</button>
+          <button id="import-button" class="primary full">Import selected</button>
+          <p class="hint">Mirroring downloads from the online registry. Import copies mirrored blobs to the selected Ollama targets and works without internet.</p>
+        </section>
+
+        <section class="panel jobs-panel">
+          <div class="panel-heading"><h2>Operations</h2><span id="job-count" class="muted"></span></div>
+          <div id="job-list" class="job-list"></div>
+        </section>
+      </aside>
+    </div>
+
+    <section class="panel audit-panel">
+      <div class="panel-heading">
+        <div><h2>Access and change log</h2><p class="muted">Latest WebUI authentication and administrative events</p></div>
+        <button id="audit-refresh-button" class="secondary">Reload log</button>
+      </div>
+      <div class="audit-scroll">
+        <table>
+          <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Result</th><th>Details</th><th>Source</th></tr></thead>
+          <tbody id="audit-list"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

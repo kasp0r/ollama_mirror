@@ -17,6 +17,7 @@ from .models import Job, JobEvent, JobStatus, ProgressEvent, utcnow
 from .progress import ProgressCallback
 
 JobRunner = Callable[["JobContext"], Awaitable[dict[str, Any] | None]]
+BYTE_PROGRESS_KINDS = {"download", "upload", "pull", "create", "backup", "restore", "copy"}
 
 
 class JobContext:
@@ -35,6 +36,9 @@ class JobManager:
         self._subscribers: dict[str, list[asyncio.Queue[JobEvent]]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._last_publish: dict[str, float] = {}
+        self._progress_tasks: dict[str, dict[str, list[int]]] = {}
+        # job id -> [last monotonic time, last completed bytes, smoothed rate]
+        self._rate_measurements: dict[str, list[float]] = {}
 
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
@@ -46,6 +50,7 @@ class JobManager:
         job = Job(id=uuid.uuid4().hex, kind=kind, models=models, message="queued")
         self._jobs[job.id] = job
         self._subscribers[job.id] = []
+        self._progress_tasks[job.id] = {}
         task = asyncio.create_task(self._run(job, runner), name=f"job-{job.id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -61,6 +66,9 @@ class JobManager:
             result = await runner(context)
             job.status = JobStatus.succeeded
             job.progress = 1.0
+            if job.total_bytes:
+                job.completed_bytes = job.total_bytes
+            job.eta_seconds = 0.0
             job.message = "completed"
             job.result = result
         except asyncio.CancelledError:
@@ -73,6 +81,8 @@ class JobManager:
             job.message = "failed"
         finally:
             job.updated_at = utcnow()
+            self._progress_tasks.pop(job.id, None)
+            self._rate_measurements.pop(job.id, None)
             self._publish(job, force=True)
 
     def _progress_callback(self, job_id: str) -> ProgressCallback:
@@ -80,8 +90,49 @@ class JobManager:
             job = self._jobs.get(job_id)
             if job is None:
                 return
-            if event.total > 0:
-                job.progress = min(1.0, event.completed / event.total)
+            if event.total > 0 and event.kind in BYTE_PROGRESS_KINDS:
+                tasks = self._progress_tasks.setdefault(job_id, {})
+                key = ":".join(
+                    part
+                    for part in (
+                        event.target,
+                        event.kind,
+                        event.digest or event.model,
+                    )
+                    if part
+                )
+                task = tasks.setdefault(key, [0, 0])
+                task[0] = min(event.completed, event.total)
+                task[1] = event.total
+                completed = sum(item[0] for item in tasks.values())
+                total = sum(item[1] for item in tasks.values())
+                job.completed_bytes = completed
+                job.total_bytes = total
+                job.progress = min(1.0, completed / total) if total else 0.0
+
+                now = time.monotonic()
+                measurement = self._rate_measurements.get(job_id)
+                if measurement is None:
+                    self._rate_measurements[job_id] = [now, float(completed), 0.0]
+                else:
+                    elapsed = now - measurement[0]
+                    if elapsed > 0:
+                        delta = max(0.0, completed - measurement[1])
+                        if delta:
+                            instantaneous = delta / elapsed
+                            previous_rate = measurement[2]
+                            rate = (
+                                instantaneous
+                                if previous_rate <= 0
+                                else 0.75 * previous_rate + 0.25 * instantaneous
+                            )
+                            measurement[2] = rate
+                        measurement[0] = now
+                        measurement[1] = float(completed)
+                rate = self._rate_measurements[job_id][2]
+                job.bytes_per_second = rate if rate > 0 else None
+                remaining = max(0, total - completed)
+                job.eta_seconds = remaining / rate if remaining and rate > 0 else None
             if event.message:
                 job.message = event.message
             job.updated_at = utcnow()
@@ -89,18 +140,26 @@ class JobManager:
 
         return callback
 
+    @staticmethod
+    def _event_for(job: Job) -> JobEvent:
+        return JobEvent(
+            job_id=job.id,
+            status=job.status,
+            progress=job.progress,
+            completed_bytes=job.completed_bytes,
+            total_bytes=job.total_bytes,
+            bytes_per_second=job.bytes_per_second,
+            eta_seconds=job.eta_seconds,
+            message=job.message,
+            data={"error": job.error} if job.error else {},
+        )
+
     def _publish(self, job: Job, force: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._last_publish.get(job.id, 0.0) < 0.1:
             return
         self._last_publish[job.id] = now
-        event = JobEvent(
-            job_id=job.id,
-            status=job.status,
-            progress=job.progress,
-            message=job.message,
-            data={"error": job.error} if job.error else {},
-        )
+        event = self._event_for(job)
         for queue in list(self._subscribers.get(job.id, [])):
             queue.put_nowait(event)
 
@@ -111,23 +170,9 @@ class JobManager:
         queue: asyncio.Queue[JobEvent] = asyncio.Queue()
         self._subscribers.setdefault(job_id, []).append(queue)
         try:
-            snapshot = JobEvent(
-                job_id=job.id,
-                status=job.status,
-                progress=job.progress,
-                message=job.message,
-            )
+            snapshot = self._event_for(job)
             yield snapshot
             if snapshot.status in {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled}:
-                return
-            if job.status in {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled}:
-                yield JobEvent(
-                    job_id=job.id,
-                    status=job.status,
-                    progress=job.progress,
-                    message=job.message,
-                    data={"error": job.error} if job.error else {},
-                )
                 return
             while True:
                 event = await queue.get()

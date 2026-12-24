@@ -1,0 +1,65 @@
+"""Request and response schemas for the authenticated WebUI API."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from ..models import MirrorStats, OllamaDeploymentStatus
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(default="admin", min_length=1, max_length=64)
+    key: str = Field(min_length=1, max_length=256)
+
+
+class SessionResponse(BaseModel):
+    username: str
+    csrf_token: str
+    expires_at: float
+
+
+class WebUITag(BaseModel):
+    name: str
+    tag: str
+    online: bool = False
+    mirrored: bool = False
+    deployments: dict[str, bool] = Field(default_factory=dict)
+    size_bytes: int | None = None
+    size_display: str | None = None
+    context_display: str | None = None
+    quantization: str | None = None
+    updated_text: str | None = None
+
+
+class WebUIModel(BaseModel):
+    name: str
+    description: str = ""
+    capabilities: list[str] = Field(default_factory=list)
+    online: bool = False
+    tags_loaded: bool = False
+    tags: list[WebUITag] = Field(default_factory=list)
+
+
+class WebUITreeResponse(BaseModel):
+    generated_at: datetime
+    models: list[WebUIModel]
+    deployments: list[OllamaDeploymentStatus]
+    stats: MirrorStats
+    warnings: list[str] = Field(default_factory=list)
+
+
+class AuditEntry(BaseModel):
+    id: int
+    timestamp: str
+    username: str
+    action: str
+    detail: str
+    success: bool
+    ip: str
+    user_agent: str
+
+
+class WebUILogoutResponse(BaseModel):
+    ok: bool

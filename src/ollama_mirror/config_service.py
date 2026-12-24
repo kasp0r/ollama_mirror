@@ -66,6 +66,10 @@ EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("api_host", "API bind host"),
     ("api_port", "API port"),
     ("api_cors_origins", "API CORS origins (comma-separated)"),
+    ("webui_enabled", "Enable the WebUI"),
+    ("webui_session_ttl_hours", "WebUI session lifetime (hours)"),
+    ("webui_cookie_secure", "Require HTTPS for the WebUI session cookie"),
+    ("webui_audit_retention_days", "WebUI audit retention (days)"),
     ("log_level", "Log level"),
 )
 

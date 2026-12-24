@@ -1,5 +1,6 @@
 .git
 .github
+.dev/
 .venv
 venv
 .env
@@ -82,8 +83,10 @@ mirror-index.json
 *.part
 
 # Local databases and logs
+state/
 *.sqlite
 *.sqlite3
+*.sqlite3-*
 *.db
 *.log
 logs/

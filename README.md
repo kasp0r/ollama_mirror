@@ -79,6 +79,8 @@ expose it directly to an untrusted network.
   and cloud visibility.
 - Interactive Textual TUI, scriptable CLI, and a FastAPI service with
   background jobs/WebSocket progress for future MCP integration.
+- Authenticated WebUI with a model/tag tree, per-daemon status, mirror/import
+  actions, live bandwidth and ETA, and a persistent access/change audit log.
 
 ## Installation
 
@@ -116,6 +118,11 @@ ollama-mirror mirror verify
 # Later, even without internet, load a model into Ollama
 ollama-mirror mirror import qwen3:4b
 ollama run qwen3:4b
+
+# Start the HTTP API and authenticated WebUI
+ollama-mirror serve
+# WebUI: http://127.0.0.1:8765/webui
+# The first admin key is printed once in the service log.
 ```
 
 ## Multiple Ollama deployments
@@ -148,21 +155,23 @@ Imports and daemon pulls return a result for every target/model pair. A failed
 or offline deployment does not stop operations against the other targets, and
 the CLI exits nonzero if any target fails. Without `--target`, operations use
 only `default`. The TUI currently displays and imports into the default
-deployment; target selection is available through the CLI and HTTP API.
+deployment; target selection is available through the WebUI, CLI and HTTP API.
 
 ## Docker
 
 A container image and Compose setup are provided. The image is Linux-first and
 uses host networking so it can reach an Ollama daemon bound to the host's
 `127.0.0.1:11434`. The mirror directory is bind-mounted at `/data`, and the
-writable config file is stored at `/data/config.toml` so TUI configuration
-survives container restarts.
+writable config file is stored at `/data/config.toml` so configuration
+survives container restarts. WebUI credentials, sessions and audit history are
+persisted separately in `/data/state/webui.sqlite3` on the same volume.
 
 ```bash
 # Build the image
 docker build -t ollama-mirror:local .
 
 # Or use Compose (API on http://127.0.0.1:8765)
+# The WebUI is at /webui; the first admin key appears in the API logs.
 cp .env.example .env       # adjust paths/UID/GID if needed
 docker compose up -d --build api
 docker compose logs -f api
@@ -179,9 +188,10 @@ docker compose --profile cli run --rm cli mirror import qwen3:4b
 `OLLAMA_MIRROR_HOST_DIR` defaults to `./data/ollama_mirror`. Create that
 directory before starting the container and set
 `OLLAMA_MIRROR_UID`/`OLLAMA_MIRROR_GID` to its owner (`id -u`, `id -g`) so the
-container can write to it. The API has no authentication; the
-Compose file binds it to localhost. Do not expose it on a public interface
-without adding authentication and TLS.
+container can write to it. The WebUI requires an admin login, but the legacy
+API routes have no authentication; the Compose file binds the combined service
+to localhost. Do not expose it on a public interface without protecting both
+with authentication and TLS.
 
 Without Compose:
 
@@ -227,7 +237,7 @@ There are three related but distinct operations:
 |---------|---------|
 | `mirror backup` / `mirror restore` | Write a portable archive, then import it into another mirror. |
 | `mirror copy --from DIR` | Copy models from another mirror directory into your local mirror. |
-| `mirror import` | Load a model from a mirror into the Ollama daemon. |
+| `mirror import` | Load a model from a mirror into one or more Ollama daemons. |
 
 ### Backup a mirror or selected models
 
@@ -441,6 +451,61 @@ models into Ollama unless you subsequently press `i`.
   the mirror directory is writable, and can test connectivity to the daemon,
   registry and catalog.
 
+## WebUI
+
+The existing HTTP service also serves the WebUI; no separate frontend server
+or Node.js build is required:
+
+```bash
+ollama-mirror serve
+# Open http://127.0.0.1:8765/webui
+```
+
+It is enabled automatically in the Docker `api` service:
+
+```bash
+docker compose up -d --build api
+# Retrieve the one-time generated admin key:
+docker compose logs api
+```
+
+On the first startup with an empty WebUI database, the service logs a generated
+key for the `admin` user. It is shown only at generation time. To replace a lost
+key and revoke all existing browser sessions:
+
+```bash
+ollama-mirror webui reset-key
+# Or, against the running container:
+docker compose exec api ollama-mirror webui reset-key
+```
+
+`ollama-mirror webui info` shows the URL and state database path.
+
+The WebUI provides:
+
+- A lazy-loaded tree of online catalog families and tags, merged with exact
+  mirrored tags and the installed tags reported by every configured daemon.
+  Badges distinguish **Online**, **Mirror**, and each named Ollama target.
+- Multi-tag mirroring and offline import into selected targets, with target
+  failures isolated in the same way as the CLI/API.
+- Live operation progress showing percent, completed/total bytes, smoothed
+  bandwidth and estimated time remaining when the total size is known.
+- Mirror storage summaries and a persistent table of logins, logouts, catalog
+  access/refreshes, mirror requests and import requests.
+
+Credentials, sessions and audit history are stored in
+`<mirror_dir>/state/webui.sqlite3`. Admin keys use salted PBKDF2-SHA256 hashes;
+browser session tokens are hashed in SQLite. The session cookie is `HttpOnly`
+and `SameSite=Strict`, and mutations require a per-session CSRF token. Repeated
+failed logins are rate-limited. The database is mode `0600` inside a mode `0700`
+state directory. Sessions expire after 12 hours by default.
+
+Set `webui_enabled = false` to disable the interface. When running behind an
+HTTPS reverse proxy, set `webui_cookie_secure = true`. **The WebUI login does
+not add authentication to the legacy `/api/v1` routes.** Keep the service on
+localhost by default; for LAN access, protect both the WebUI and legacy API
+with an authenticated TLS reverse proxy or equivalent network controls.
+
 ## API service
 
 ```bash
@@ -471,9 +536,11 @@ curl 'http://127.0.0.1:8765/api/v1/daemon/models?target=office'
 ```
 
 Long-running calls return a job. Poll `GET /api/v1/jobs/{id}` or connect to
-`WS /api/v1/jobs/{id}/events` for progress. Multi-target import/pull job
-results contain per-target statuses and errors. The service is unauthenticated
-and binds to localhost by default; add authentication/TLS before exposing it.
+`WS /api/v1/jobs/{id}/events` for progress. Jobs expose aggregate
+`completed_bytes`, `total_bytes`, `bytes_per_second` and `eta_seconds` when
+byte totals are known. Multi-target import/pull results contain per-target
+statuses and errors. The legacy API routes are unauthenticated and bind to
+localhost by default; add authentication/TLS before exposing them.
 
 ## Configuration
 
@@ -512,6 +579,10 @@ include_cloud = false
 max_concurrent_downloads = 4
 api_host = "127.0.0.1"
 api_port = 8765
+webui_enabled = true
+webui_session_ttl_hours = 12
+webui_cookie_secure = false
+webui_audit_retention_days = 90
 
 [ollama_deployments]
 office = "http://192.168.1.20:11434"
@@ -535,6 +606,10 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_CATALOG_BASE_URL` | `https://ollama.com` |
 | `OLLAMA_MIRROR_MAX_CONCURRENT_DOWNLOADS` | `3` |
 | `OLLAMA_MIRROR_API_HOST` / `OLLAMA_MIRROR_API_PORT` | `127.0.0.1` / `8765` |
+| `OLLAMA_MIRROR_WEBUI_ENABLED` | `true` |
+| `OLLAMA_MIRROR_WEBUI_SESSION_TTL_HOURS` | `12` |
+| `OLLAMA_MIRROR_WEBUI_COOKIE_SECURE` | `false` |
+| `OLLAMA_MIRROR_WEBUI_AUDIT_RETENTION_DAYS` | `90` |
 
 ## Architecture
 
@@ -548,6 +623,7 @@ flowchart LR
     subgraph Clients["Users and automation"]
         TUI["Textual TUI"]
         CLI["Typer CLI"]
+        Web["Authenticated WebUI"]
         API["FastAPI service<br/>future MCP"]
     end
 
@@ -573,6 +649,7 @@ flowchart LR
 
     TUI --> Service
     CLI --> Service
+    Web --> API
     API --> Service
     Service --> Registry
     Service --> Catalog
@@ -634,6 +711,32 @@ pytest
 ruff check .
 mypy src
 ```
+
+### WebUI development server
+
+Run the WebUI against an isolated development mirror and configuration:
+
+```bash
+./scripts/dev-webui.sh
+# Or: make dev-webui
+```
+
+The script uses `.dev/webui`, which is ignored by Git and Docker and does not
+modify your normal mirror or user configuration. It prints the `admin` key on
+the first run and opens the service at `http://127.0.0.1:8765/webui`. State is
+persistent across restarts, so the existing key is retained.
+
+```bash
+./scripts/dev-webui.sh --reset-key          # replace a lost key/revoke sessions
+./scripts/dev-webui.sh --port 8876          # use another port
+./scripts/dev-webui.sh --no-reload          # disable Python auto-reload
+OLLAMA_MIRROR_OLLAMA_HOST=http://192.168.1.20:11434 ./scripts/dev-webui.sh
+```
+
+Python changes trigger auto-reload. HTML, CSS and JavaScript changes require
+only a browser refresh. Set `OLLAMA_MIRROR_DEV_DIR` to use a different isolated
+data directory. The script binds to localhost by default; do not expose the
+legacy unauthenticated API on an untrusted network.
 
 See [AGENTS.md](AGENTS.md) for architecture and contribution conventions and
 [TODO.md](TODO.md) for the development roadmap.

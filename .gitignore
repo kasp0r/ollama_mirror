@@ -1,4 +1,5 @@
 # Python
+.dev/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -73,8 +74,10 @@ mirror-index.json
 *.part
 
 # Local databases and logs
+state/
 *.sqlite
 *.sqlite3
+*.sqlite3-*
 *.db
 *.log
 logs/

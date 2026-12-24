@@ -1,4 +1,4 @@
-.PHONY: install test lint typecheck format check run-tui serve docker-build docker-up docker-down docker-tui docker-cli
+.PHONY: install test lint typecheck format check run-tui serve dev-webui docker-build docker-up docker-down docker-tui docker-cli
 
 install:
 	pip install -e '.[dev]'
@@ -23,3 +23,6 @@ run-tui:
 
 serve:
 	python -m ollama_mirror serve
+
+dev-webui:
+	./scripts/dev-webui.sh

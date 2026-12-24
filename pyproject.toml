@@ -55,6 +55,9 @@ ollama-mirror = "ollama_mirror.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+ollama_mirror = ["webui/static/*.html", "webui/static/*.css", "webui/static/*.js"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
@@ -70,6 +73,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/ollama_mirror/api/*.py" = ["B008"]
+"src/ollama_mirror/webui/routes.py" = ["B008"]
 "src/ollama_mirror/cli.py" = ["B008"]
 
 [tool.mypy]
