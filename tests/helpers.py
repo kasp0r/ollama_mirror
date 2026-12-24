@@ -52,10 +52,6 @@ def manifest() -> tuple[bytes, dict[str, bytes], dict[str, str]]:
 def mock_registry(manifest_bytes: bytes, blobs: dict[str, bytes]) -> None:
     import respx
 
-    respx.get("https://registry.test/v2/library/qwen3/manifests/4b").respond(
-        200, content=manifest_bytes
-    )
+    respx.get("https://registry.test/v2/library/qwen3/manifests/4b").respond(200, content=manifest_bytes)
     for blob_digest, data in blobs.items():
-        respx.get(f"https://registry.test/v2/library/qwen3/blobs/{blob_digest}").respond(
-            200, content=data
-        )
+        respx.get(f"https://registry.test/v2/library/qwen3/blobs/{blob_digest}").respond(200, content=data)

@@ -45,9 +45,7 @@ class MirrorService:
     def ollama_deployments(self) -> list[OllamaDeployment]:
         """Return the default daemon followed by all named deployments."""
         return [
-            OllamaDeployment(
-                name="default", host=self.settings.ollama_host, is_default=True
-            ),
+            OllamaDeployment(name="default", host=self.settings.ollama_host, is_default=True),
             *[
                 OllamaDeployment(name=name, host=host)
                 for name, host in self.settings.ollama_deployments.items()
@@ -68,20 +66,14 @@ class MirrorService:
 
     def ollama_host_for(self, target: str | None = None) -> str:
         name = self.resolve_ollama_targets([target] if target else None)[0]
-        return next(
-            deployment.host
-            for deployment in self.ollama_deployments()
-            if deployment.name == name
-        )
+        return next(deployment.host for deployment in self.ollama_deployments() if deployment.name == name)
 
     def _ollama_client(self, target: str | None = None) -> OllamaClient:
         host = self.ollama_host_for(target)
         return OllamaClient(self.settings.model_copy(update={"ollama_host": host}))
 
     @staticmethod
-    def _target_progress(
-        progress: ProgressCallback | None, target: str
-    ) -> ProgressCallback | None:
+    def _target_progress(progress: ProgressCallback | None, target: str) -> ProgressCallback | None:
         if progress is None:
             return None
 
@@ -113,21 +105,14 @@ class MirrorService:
                     models=models,
                 )
             except (OllamaError, OSError, ValueError) as exc:
-                return OllamaDeploymentInventory(
-                    **deployment.model_dump(), available=False, error=str(exc)
-                )
+                return OllamaDeploymentInventory(**deployment.model_dump(), available=False, error=str(exc))
 
         return list(await asyncio.gather(*(check(item) for item in deployments)))
 
-    async def deployment_statuses(
-        self, targets: list[str] | None = None
-    ) -> list[OllamaDeploymentStatus]:
+    async def deployment_statuses(self, targets: list[str] | None = None) -> list[OllamaDeploymentStatus]:
         """Check configured deployments concurrently without failing the others."""
         inventories = await self.deployment_inventories(targets)
-        return [
-            OllamaDeploymentStatus(**item.model_dump(exclude={"models"}))
-            for item in inventories
-        ]
+        return [OllamaDeploymentStatus(**item.model_dump(exclude={"models"})) for item in inventories]
 
     # ------------------------------------------------------------------ status
     async def status(self) -> dict[str, Any]:
@@ -269,9 +254,7 @@ class MirrorService:
         if refs:
             results: list[VerificationResult] = []
             for ref in refs:
-                results.extend(
-                    await asyncio.to_thread(self.store.verify, ref, full, progress)
-                )
+                results.extend(await asyncio.to_thread(self.store.verify, ref, full, progress))
             return results
         return await asyncio.to_thread(self.store.verify, None, full, progress)
 
@@ -283,9 +266,7 @@ class MirrorService:
         verify: bool = False,
         progress: ProgressCallback | None = None,
     ) -> Path:
-        return await asyncio.to_thread(
-            self.store.backup, output, refs, force, verify, progress
-        )
+        return await asyncio.to_thread(self.store.backup, output, refs, force, verify, progress)
 
     async def restore_mirror(
         self,
@@ -294,9 +275,7 @@ class MirrorService:
         force: bool = False,
         progress: ProgressCallback | None = None,
     ) -> list[TransferResult]:
-        return await asyncio.to_thread(
-            self.store.restore, archive, refs, force, progress
-        )
+        return await asyncio.to_thread(self.store.restore, archive, refs, force, progress)
 
     async def copy_from_mirror(
         self,
@@ -305,9 +284,7 @@ class MirrorService:
         force: bool = False,
         progress: ProgressCallback | None = None,
     ) -> list[TransferResult]:
-        return await asyncio.to_thread(
-            self.store.copy_from, source_dir, refs, force, progress
-        )
+        return await asyncio.to_thread(self.store.copy_from, source_dir, refs, force, progress)
 
     async def remove_from_mirror(self, refs: list[ModelRef], gc: bool = True) -> list[str]:
         removed: list[str] = []
@@ -346,11 +323,7 @@ class MirrorService:
                                 )
                             )
                         else:
-                            results.append(
-                                OllamaOperationResult(
-                                    target=target, model=name, status="pulled"
-                                )
-                            )
+                            results.append(OllamaOperationResult(target=target, model=name, status="pulled"))
             except (OllamaError, OSError, ValueError) as exc:
                 completed = {item.model for item in results if item.target == target}
                 for name in names:

@@ -128,7 +128,7 @@ else
     echo "  Admin key: existing key retained (use --reset-key to replace it)"
 fi
 if [[ "$HOST" != "127.0.0.1" && "$HOST" != "localhost" && "$HOST" != "::1" ]]; then
-    echo "WARNING: legacy API routes are unauthenticated; use only a trusted development network." >&2
+    echo "WARNING: remote development sends credentials over HTTP unless TLS is configured." >&2
 fi
 
 COMMAND=(

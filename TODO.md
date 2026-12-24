@@ -19,9 +19,9 @@ Legend: `[x]` done in the initial scaffold, `[ ]` planned.
 - [x] Layered package layout: config, models, registry, daemon client, mirror,
       catalog, service, API, TUI, CLI.
 - [x] Unit tests with mocked registry/daemon and HTML fixtures.
-- [ ] Add CI (GitHub Actions): lint, type-check, test on Python 3.11/3.12.
-- [ ] Add pre-commit hooks (`ruff`, `ruff-format`, `mypy`).
-- [ ] Add `Makefile`/`justfile` for common tasks.
+- [x] Add CI (GitHub Actions): lint, type-check, test on Python 3.11/3.12.
+- [x] Add pre-commit hooks (`ruff`, `ruff-format`, `mypy`).
+- [x] Add `Makefile`/`justfile` for common tasks.
 - [x] Add MIT `LICENSE`, `DISCLAIMER.md`, `SECURITY.md`, and contribution docs.
 - [ ] Publish development container / devcontainer definition.
 
@@ -39,8 +39,9 @@ all pass on a clean checkout; CI is green.
 - [x] Resumable downloads (HTTP Range), retries, checksum verification.
 - [x] Atomic index updates with an advisory lock.
 - [x] `mirror pull`, `mirror list`, `mirror remove`, `mirror verify`.
+- [x] Add disk-space preflight (estimate remaining bytes, account for resumed
+      downloads and preserve a configurable free-space reserve).
 - [ ] Verify behavior against a real multi-GB model and interrupted downloads.
-- [ ] Add disk-space preflight (estimate manifest size, fail before filling disk).
 - [ ] Add global bandwidth limiting (`--limit-rate`) and per-host concurrency.
 - [ ] Support authenticated/private registries (token/basic auth, custom CA).
 - [ ] Support registry mirrors/proxies and `registry_url` per model reference.
@@ -56,6 +57,8 @@ all pass on a clean checkout; CI is green.
 ### Offline restore
 - [x] Upload missing blobs via Ollama API and create model from mirrored layers.
 - [x] Preserve template, parameters, license, system prompt and adapters.
+- [x] Test a small GGUF model against a real daemon, run it, and verify a
+      backup/fresh-mirror restore (`docs/release-checklist.md`).
 - [ ] Test restore against a real daemon, including vision/projector models.
 - [ ] Handle multi-model-layer manifests and non-GGUF formats correctly.
 - [ ] Verify created model digest/metadata matches the mirrored tag.
@@ -82,7 +85,8 @@ detects a deliberately corrupted blob.
       digest, relative update date).
 - [x] Cache catalog/tags under the mirror directory with a TTL.
 - [x] Filter by text, capabilities, size range and update date.
-- [ ] Harden parsers against layout changes; add more real-page fixtures.
+- [x] Add current real-page library/tag excerpts as parser fixtures.
+- [ ] Harden parsers against future layout changes.
 - [ ] Add a background `catalog refresh --include-tags` with concurrency,
       rate limiting and resumable progress.
 - [ ] Store exact tag sizes from registry manifests after mirroring and prefer
@@ -142,10 +146,14 @@ model using only the TUI, including clear error messages when offline.
       import/pull endpoints with per-target failure isolation.
 - [x] In-memory jobs with polling and WebSocket progress.
 - [ ] Add a TUI deployment selector and an aggregate per-target model view.
+- [x] Add generated admin Bearer authentication for legacy HTTP/WebSocket API
+      routes, with hashed storage, rotation and fail-safe remote-bind behavior.
 - [ ] Add per-deployment authentication and custom CA support where required.
 - [ ] Persist job history (SQLite) across restarts.
 - [ ] Add job cancellation (`DELETE /api/v1/jobs/{id}`).
 - [ ] Add request validation limits (max models per request, path safety).
+- [ ] Add generated API authentication keys (CLI generation, hashed storage,
+      Bearer auth, rotation), plus TLS guidance and CORS configuration.
 - [ ] Add generated API authentication keys (CLI generation, hashed storage,
       Bearer auth, rotation), plus TLS guidance and CORS configuration.
 - [ ] Add a config write endpoint only if/when the API has authentication
@@ -184,9 +192,9 @@ reconnects.
 - [x] Add authenticated mirror/import actions and live bytes, bandwidth and ETA.
 - [x] Add an isolated auto-reloading WebUI development launcher.
 - [ ] Add browser end-to-end tests (Playwright) for login, tree and job views.
+- [x] Extend generated-key/Bearer authentication to the legacy API and protect
+      remote binds with an explicit insecure-override requirement.
 - [ ] Add optional read-only users/roles if multi-user access is needed.
-- [ ] Extend generated-key/Bearer authentication to the legacy API before
-      exposing the combined service directly on a LAN.
 - [ ] Persist job history and resume/retry state alongside the WebUI database.
 
 ---
@@ -217,9 +225,11 @@ model, check progress, and import it offline.
 - [ ] Test on Linux, macOS and Windows (or document unsupported platforms).
 - [x] Add Dockerfile and docker-compose example (API + mounted mirror).
 - [ ] Add systemd service/timer examples for scheduled catalog/mirror refresh.
-- [ ] Publish the container image to a registry with multi-arch builds.
+- [ ] Publish multi-arch container images.
 - [ ] Build wheels/sdist; publish to PyPI.
-- [ ] Add release automation and changelog (`CHANGELOG.md`).
+- [x] Add tag-driven release automation for tests, wheel/sdist artifacts, GHCR
+      and GitHub releases; add the release checklist.
+- [ ] Add a changelog (`CHANGELOG.md`).
 - [ ] Add performance benchmarks: 100+ GB mirror, many tags, many blobs.
 - [ ] Add backup/restore documentation for `mirror-index.json`.
 

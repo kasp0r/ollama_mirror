@@ -61,11 +61,14 @@ EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("max_concurrent_downloads", "Concurrent downloads"),
     ("download_chunk_size", "Download chunk size (bytes)"),
     ("download_retries", "Download retries"),
+    ("disk_space_reserve_bytes", "Minimum free disk reserve after downloads (bytes)"),
     ("request_timeout_seconds", "HTTP request timeout (seconds)"),
     ("catalog_cache_ttl_seconds", "Catalog cache TTL (seconds)"),
     ("api_host", "API bind host"),
     ("api_port", "API port"),
     ("api_cors_origins", "API CORS origins (comma-separated)"),
+    ("api_auth_required", "Require the generated admin key for the legacy API"),
+    ("api_allow_insecure_remote", "Allow an unauthenticated non-loopback API (unsafe)"),
     ("webui_enabled", "Enable the WebUI"),
     ("webui_session_ttl_hours", "WebUI session lifetime (hours)"),
     ("webui_cookie_secure", "Require HTTPS for the WebUI session cookie"),
@@ -180,9 +183,7 @@ def write_config_data(
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
             shutil.copy2(path, path.with_name(path.name + ".bak"))
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-        )
+        descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
         temporary = Path(temporary_name)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -253,9 +254,7 @@ def _check_ollama_models_dir(path: Path | None) -> ConfigCheck:
             ok=False,
             message=f"{path} is not readable",
         )
-    return ConfigCheck(
-        name="Ollama models directory", ok=True, message=f"{path} is readable"
-    )
+    return ConfigCheck(name="Ollama models directory", ok=True, message=f"{path} is readable")
 
 
 def _check_url(name: str, value: str) -> ConfigCheck:

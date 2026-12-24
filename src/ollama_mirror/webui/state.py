@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from threading import Lock
 from typing import Any
 
 from ..config import Settings
@@ -40,6 +41,8 @@ class WebUIState:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.path = settings.webui_database
+        self._api_key_cache: dict[tuple[str, str], float] = {}
+        self._api_key_cache_lock = Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.path.parent, 0o700)
         self._initialize()
@@ -126,6 +129,8 @@ class WebUIState:
     def reset_admin_key(self) -> str:
         """Replace the admin key and revoke every existing admin session."""
         key = self.generate_admin_key()
+        with self._api_key_cache_lock:
+            self._api_key_cache.clear()
         with self._db() as db:
             self._store_key(db, "admin", key)
             db.execute("DELETE FROM sessions WHERE username = 'admin'")
@@ -168,6 +173,34 @@ class WebUIState:
             return False
         candidate = self._hash_key(key, row["salt"], row["iterations"])
         return hmac.compare_digest(candidate, row["key_hash"])
+
+    def authenticate_api_key(self, username: str, key: str) -> bool:
+        """Verify a Bearer key, caching success only for the current key version.
+
+        API polling should not repeatedly compute PBKDF2. The cache key is a
+        SHA-256 digest of the presented key and is invalidated by the user's
+        ``updated_at`` value when the key is reset, including by another process.
+        """
+        with self._db() as db:
+            row = db.execute(
+                "SELECT salt, key_hash, iterations, updated_at FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+        if row is None:
+            self._hash_key(key, b"ollama-mirror", PBKDF2_ITERATIONS)
+            return False
+        cache_key = (username, self._token_hash(key))
+        with self._api_key_cache_lock:
+            if self._api_key_cache.get(cache_key) == row["updated_at"]:
+                return True
+        candidate = self._hash_key(key, row["salt"], row["iterations"])
+        valid = hmac.compare_digest(candidate, row["key_hash"])
+        with self._api_key_cache_lock:
+            if valid:
+                self._api_key_cache[cache_key] = row["updated_at"]
+            else:
+                self._api_key_cache.pop(cache_key, None)
+        return valid
 
     def create_session(self, username: str, ip: str = "", user_agent: str = "") -> tuple[str, WebUISession]:
         token = secrets.token_urlsafe(32)

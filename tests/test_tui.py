@@ -61,15 +61,12 @@ def label_has_style(node, color: str) -> bool:
     if not isinstance(label, Text):
         return False
     return any(
-        color in str(span.style) and label.plain[span.start : span.end].strip()
-        for span in label.spans
+        color in str(span.style) and label.plain[span.start : span.end].strip() for span in label.spans
     )
 
 
 @pytest.mark.asyncio
-async def test_tui_mounts(
-    settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_tui_mounts(settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return []
 
@@ -135,9 +132,7 @@ async def test_tree_shows_mirrored_and_local_status(
 
 
 @pytest.mark.asyncio
-async def test_tree_expands_and_loads_tags(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_tree_expands_and_loads_tags(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     tag_requests: list[str] = []
 
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
@@ -170,9 +165,7 @@ async def test_tree_expands_and_loads_tags(
 
 
 @pytest.mark.asyncio
-async def test_tree_selection_and_mirroring(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_tree_selection_and_mirroring(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return [CatalogModel(name="qwen3", description="test")]
 
@@ -328,9 +321,7 @@ async def test_delete_shortcuts(settings: Settings, monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.asyncio
-async def test_select_ollama_models_shortcut(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_select_ollama_models_shortcut(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return [
             CatalogModel(name="qwen3", description="test"),
@@ -359,9 +350,7 @@ async def test_select_ollama_models_shortcut(
 
 
 @pytest.mark.asyncio
-async def test_tui_config_save(
-    settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_tui_config_save(settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_path = tmp_path / "config.toml"
     config_path.write_text('unknown_setting = "drop me"\n')
     monkeypatch.setenv(CONFIG_FILE_ENV, str(config_path))
@@ -393,9 +382,7 @@ async def test_tui_config_save(
 
 
 @pytest.mark.asyncio
-async def test_cloud_tags_are_hidden_by_default(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_cloud_tags_are_hidden_by_default(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return [
             CatalogModel(name="qwen3", description="test"),
@@ -491,9 +478,7 @@ async def test_hiding_cloud_prunes_hidden_selection(
 
 
 @pytest.mark.asyncio
-async def test_right_arrow_does_not_expand_leaf(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_right_arrow_does_not_expand_leaf(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
         return [CatalogModel(name="qwen3", description="test")]
 
@@ -609,9 +594,7 @@ async def test_progress_aggregates_concurrent_downloads(
         bar = app.query_one("#progress", ProgressBar)
 
         def download(digest: str, completed: int, total: int) -> ProgressEvent:
-            return ProgressEvent(
-                kind="download", digest=digest, completed=completed, total=total
-            )
+            return ProgressEvent(kind="download", digest=digest, completed=completed, total=total)
 
         # Two blobs download concurrently; the bar must aggregate both rather
         # than jumping between their individual totals.

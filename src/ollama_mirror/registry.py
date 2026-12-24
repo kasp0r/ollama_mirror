@@ -223,9 +223,7 @@ class RegistryClient:
                 content_range = response.headers.get("Content-Range", "")
                 if not content_range.startswith(f"bytes {offset}-"):
                     part.unlink(missing_ok=True)
-                    raise RegistryError(
-                        f"Registry resumed {descriptor.digest} from an unexpected offset"
-                    )
+                    raise RegistryError(f"Registry resumed {descriptor.digest} from an unexpected offset")
             if response.status_code == 200 and offset:
                 # Server ignored the Range header: restart the partial file.
                 offset = 0

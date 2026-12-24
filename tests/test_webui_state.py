@@ -19,6 +19,8 @@ def test_admin_key_sessions_and_audit(settings: Settings) -> None:
     assert key.encode() not in salt
     assert key.encode() not in key_hash
     assert state.authenticate("admin", key)
+    assert state.authenticate_api_key("admin", key)
+    assert state.authenticate_api_key("admin", key)  # cached for repeated polling
     assert not state.authenticate("admin", "wrong-key")
     assert not state.authenticate("nobody", key)
 
@@ -42,5 +44,15 @@ def test_admin_key_sessions_and_audit(settings: Settings) -> None:
     assert replacement != key
     assert state.get_session(token) is None
     assert not state.authenticate("admin", key)
+    assert not state.authenticate_api_key("admin", key)
     assert state.authenticate("admin", replacement)
+    assert state.authenticate_api_key("admin", replacement)
+
+    # A second state object (another process) invalidates its success cache
+    # through the credential version, not through an in-memory reset signal.
+    other_process = WebUIState(settings)
+    assert other_process.authenticate_api_key("admin", replacement)
+    final_key = state.reset_admin_key()
+    assert not other_process.authenticate_api_key("admin", replacement)
+    assert other_process.authenticate_api_key("admin", final_key)
     assert any(item["action"] == "credential.reset" for item in state.list_audit())

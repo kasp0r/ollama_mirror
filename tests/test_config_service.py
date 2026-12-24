@@ -49,27 +49,18 @@ def test_settings_accepts_comma_separated_cors_and_log_level(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "config.toml"
-    path.write_text(
-        'api_cors_origins = "https://a.example,https://b.example"\n'
-        'log_level = "debug"\n'
-    )
+    path.write_text('api_cors_origins = "https://a.example,https://b.example"\nlog_level = "debug"\n')
     monkeypatch.setenv(CONFIG_FILE_ENV, str(path))
     settings = Settings()
     assert settings.api_cors_origins == ["https://a.example", "https://b.example"]
     assert settings.log_level == "DEBUG"
 
 
-def test_named_ollama_deployments_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_named_ollama_deployments_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "config.toml"
     monkeypatch.setenv(CONFIG_FILE_ENV, str(path))
     write_config_data(
-        {
-            "ollama_deployments": (
-                "office=http://office.test:11434,edge=https://edge.test/"
-            )
-        },
+        {"ollama_deployments": ("office=http://office.test:11434,edge=https://edge.test/")},
         path=path,
     )
     assert read_config_data(path)["ollama_deployments"] == {
@@ -81,9 +72,7 @@ def test_named_ollama_deployments_round_trip(
     assert settings.ollama_deployments["edge"] == "https://edge.test"
 
     with pytest.raises(ConfigError, match="reserved"):
-        write_config_data(
-            {"ollama_deployments": "default=http://other.test"}, path=path
-        )
+        write_config_data({"ollama_deployments": "default=http://other.test"}, path=path)
 
 
 def test_write_merges_and_backs_up(tmp_path: Path) -> None:
@@ -168,9 +157,7 @@ def test_validate_network_failures_are_warnings() -> None:
     assert any(check.warning for check in result.checks)
 
 
-def test_ollama_models_dir_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ollama_models_dir_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "config.toml"
     monkeypatch.setenv(CONFIG_FILE_ENV, str(path))
     models_dir = tmp_path / "ollama-models"

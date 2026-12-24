@@ -39,14 +39,10 @@ def test_named_deployments_and_target_resolution(settings: Settings) -> None:
 @respx.mock
 @pytest.mark.asyncio
 async def test_deployment_statuses_isolate_offline_targets(settings: Settings) -> None:
-    settings = settings.model_copy(
-        update={"ollama_deployments": {"office": "http://office.test"}}
-    )
+    settings = settings.model_copy(update={"ollama_deployments": {"office": "http://office.test"}})
     respx.get("http://ollama.test/api/version").respond(200, json={"version": "0.40.25"})
     respx.get("http://ollama.test/api/tags").respond(200, json={"models": []})
-    respx.get("http://office.test/api/version").mock(
-        side_effect=httpx.ConnectError("connection refused")
-    )
+    respx.get("http://office.test/api/version").mock(side_effect=httpx.ConnectError("connection refused"))
 
     statuses = await MirrorService(settings).deployment_statuses()
     assert [item.name for item in statuses] == ["default", "office"]
@@ -59,9 +55,7 @@ async def test_deployment_statuses_isolate_offline_targets(settings: Settings) -
 @respx.mock
 @pytest.mark.asyncio
 async def test_import_continues_when_one_target_is_offline(settings: Settings) -> None:
-    settings = settings.model_copy(
-        update={"ollama_deployments": {"office": "http://office.test"}}
-    )
+    settings = settings.model_copy(update={"ollama_deployments": {"office": "http://office.test"}})
     manifest_bytes, blobs, _ = manifest()
     mock_registry(manifest_bytes, blobs)
     ref = parse_model_ref("qwen3:4b", default_host="registry.test")
@@ -69,18 +63,12 @@ async def test_import_continues_when_one_target_is_offline(settings: Settings) -
     async with RegistryClient(settings) as registry:
         await store.pull(ref, registry)
 
-    respx.post("http://office.test/api/show").mock(
-        side_effect=httpx.ConnectError("connection refused")
-    )
+    respx.post("http://office.test/api/show").mock(side_effect=httpx.ConnectError("connection refused"))
     respx.post("http://ollama.test/api/show").respond(404, json={"error": "not found"})
     respx.head(url__regex=r"http://ollama\.test/api/blobs/.*").respond(200)
-    respx.post("http://ollama.test/api/create").respond(
-        200, content=b'{"status":"success"}\n'
-    )
+    respx.post("http://ollama.test/api/create").respond(200, content=b'{"status":"success"}\n')
 
-    results = await MirrorService(settings).import_to_ollama(
-        [ref], targets=["office", "default"]
-    )
+    results = await MirrorService(settings).import_to_ollama([ref], targets=["office", "default"])
     assert [(item.target, item.status) for item in results] == [
         ("office", "failed"),
         ("default", "created"),

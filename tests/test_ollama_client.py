@@ -52,9 +52,7 @@ async def test_pull_stream(settings: Settings) -> None:
 @respx.mock
 @pytest.mark.asyncio
 async def test_status_reports_unavailable_daemon(settings: Settings) -> None:
-    respx.get("http://ollama.test/api/version").mock(
-        side_effect=httpx.ConnectError("connection refused")
-    )
+    respx.get("http://ollama.test/api/version").mock(side_effect=httpx.ConnectError("connection refused"))
     result = await MirrorService(settings).status()
     assert result["daemon"]["available"] is False
     assert "error" in result["daemon"]

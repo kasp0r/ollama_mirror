@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -10,8 +11,8 @@ from helpers import manifest as make_manifest
 
 from ollama_mirror.config import Settings
 from ollama_mirror.mirror import MirrorStore
-from ollama_mirror.references import parse_model_ref
-from ollama_mirror.registry import RegistryClient
+from ollama_mirror.references import blob_filename, parse_model_ref
+from ollama_mirror.registry import Descriptor, RegistryClient
 
 
 @respx.mock
@@ -67,9 +68,7 @@ async def test_offline_import(settings: Settings) -> None:
     respx.head(url__regex=r"http://ollama\.test/api/blobs/.*").mock(side_effect=head_blob)
     upload = respx.post(url__regex=r"http://ollama\.test/api/blobs/.*").respond(201)
     respx.post("http://ollama.test/api/show").respond(404, json={"error": "not found"})
-    create = respx.post("http://ollama.test/api/create").respond(
-        200, content=b'{"status":"success"}\n'
-    )
+    create = respx.post("http://ollama.test/api/create").respond(200, content=b'{"status":"success"}\n')
 
     from ollama_mirror.ollama import OllamaClient
 
@@ -96,3 +95,44 @@ async def test_import_missing_model(settings: Settings) -> None:
     async with OllamaClient(settings) as client:
         with pytest.raises(Exception, match="not in the mirror"):
             await MirrorStore(settings).import_model(ref, client)
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_disk_preflight_runs_before_blob_downloads(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, blobs, _ = make_manifest()
+    mock_registry(manifest, blobs)
+    settings.disk_space_reserve_bytes = 0
+    monkeypatch.setattr(
+        "ollama_mirror.mirror.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=1),
+    )
+    store = MirrorStore(settings)
+    ref = parse_model_ref("qwen3:4b", default_host="registry.test")
+    async with RegistryClient(settings) as registry:
+        with pytest.raises(Exception, match="Insufficient disk space"):
+            await store.pull(ref, registry)
+    assert not any("/blobs/" in call.request.url.path for call in respx.calls)
+
+
+def test_disk_preflight_accounts_for_partial_downloads(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.disk_space_reserve_bytes = 10
+    descriptor = Descriptor(digest=digest(MODEL), size=len(MODEL))
+    part = settings.blobs_dir / f"{blob_filename(descriptor.digest)}.part"
+    part.write_bytes(MODEL[:5])
+    required = len(MODEL) - 5 + 10
+    monkeypatch.setattr(
+        "ollama_mirror.mirror.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=required),
+    )
+    MirrorStore(settings)._preflight_disk_space([descriptor])
+    monkeypatch.setattr(
+        "ollama_mirror.mirror.shutil.disk_usage",
+        lambda _path: SimpleNamespace(free=required - 1),
+    )
+    with pytest.raises(Exception, match="Insufficient disk space"):
+        MirrorStore(settings)._preflight_disk_space([descriptor])

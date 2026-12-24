@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -20,7 +21,52 @@ from .schemas import (
     VerifyRequest,
 )
 
-router = APIRouter(prefix="/api/v1")
+
+async def _check_api_auth(connection: Request | WebSocket) -> None:
+    settings = connection.app.state.settings
+    if not settings.api_auth_required:
+        return
+    authorization = connection.headers.get("authorization", "")
+    scheme, separator, key = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not key or len(key) > 256:
+        raise HTTPException(
+            status_code=401,
+            detail="API Bearer admin key required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    state = connection.app.state.webui
+    ip = connection.client.host if connection.client else ""
+    if await asyncio.to_thread(state.login_blocked, "admin", ip):
+        raise HTTPException(status_code=429, detail="Too many failed authentication attempts")
+    valid = await asyncio.to_thread(state.authenticate_api_key, "admin", key)
+    if not valid:
+        await asyncio.to_thread(
+            state.audit,
+            username="admin",
+            action="auth.login",
+            detail=(f"API Bearer rejected: {getattr(connection, 'method', 'WS')} {connection.url.path}"),
+            success=False,
+            ip=ip,
+            user_agent=connection.headers.get("user-agent", ""),
+        )
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid API Bearer admin key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+async def require_api_auth(request: Request) -> None:
+    """Require the generated admin key as an HTTP Bearer credential."""
+    await _check_api_auth(request)
+
+
+async def require_ws_auth(websocket: WebSocket) -> None:
+    await _check_api_auth(websocket)
+
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_api_auth)])
+ws_router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_ws_auth)])
 
 
 def get_service(request: Request) -> MirrorService:
@@ -219,9 +265,7 @@ async def daemon_pull(
     targets = service.resolve_ollama_targets(body.targets)
 
     async def runner(context: Any) -> dict[str, Any]:
-        result = await service.daemon_pull(
-            body.models, progress=context.progress_callback, targets=targets
-        )
+        result = await service.daemon_pull(body.models, progress=context.progress_callback, targets=targets)
         return {"models": [item.model_dump(mode="json") for item in result]}
 
     return await jobs.submit("daemon.pull", body.models, runner)
@@ -241,7 +285,7 @@ async def get_job(job_id: str, jobs: JobManager = Depends(get_jobs)) -> Job:
     return job
 
 
-@router.websocket("/jobs/{job_id}/events")
+@ws_router.websocket("/jobs/{job_id}/events")
 async def job_events(websocket: WebSocket, job_id: str) -> None:
     jobs: JobManager = websocket.app.state.jobs
     if jobs.get(job_id) is None:

@@ -58,9 +58,7 @@ def test_filter_models(settings: Settings, fixtures_dir) -> None:
         ModelTag(name="qwen3:30b", model="qwen3", tag="30b", size_bytes=19_000_000_000),
     ]
     catalog = OllamaCatalog(settings)
-    assert [m.name for m in catalog.filter_models(models, ModelQuery(text="embed"))] == [
-        "nomic-embed-text"
-    ]
+    assert [m.name for m in catalog.filter_models(models, ModelQuery(text="embed"))] == ["nomic-embed-text"]
     assert [m.name for m in catalog.filter_models(models, ModelQuery(capabilities=["embedding"]))] == [
         "nomic-embed-text"
     ]
@@ -74,9 +72,7 @@ def test_filter_models(settings: Settings, fixtures_dir) -> None:
     ]
     assert catalog.filter_models(models, ModelQuery(min_size_bytes=20_000_000_000)) == []
     assert catalog.filter_models(models, ModelQuery(max_size_bytes=0)) == []
-    recent = catalog.filter_models(
-        models, ModelQuery(updated_after=datetime(2026, 1, 1, tzinfo=UTC))
-    )
+    recent = catalog.filter_models(models, ModelQuery(updated_after=datetime(2026, 1, 1, tzinfo=UTC)))
     assert [m.name for m in recent] == ["qwen3", "some-cloud"]
 
 
@@ -101,9 +97,7 @@ async def test_stale_catalog_cache_is_used_offline(settings) -> None:
             fetched_at=utcnow() - timedelta(days=30),
         ).model_dump_json()
     )
-    respx.get("https://catalog.test/library?sort=popular").mock(
-        side_effect=httpx.ConnectError("offline")
-    )
+    respx.get("https://catalog.test/library?sort=popular").mock(side_effect=httpx.ConnectError("offline"))
     models = await OllamaCatalog(settings).get_models()
     assert [model.name for model in models] == ["cached-model"]
 
@@ -149,3 +143,25 @@ def test_cloud_only_models_are_filtered_by_default(settings: Settings) -> None:
         "mixed",
         "no-tags-yet",
     }
+
+
+def test_real_library_page_excerpt(settings: Settings, fixtures_dir) -> None:
+    html = (fixtures_dir / "library_popular_excerpt.html").read_text(encoding="utf-8")
+    models = {model.name: model for model in OllamaCatalog(settings).parse_library(html)}
+    assert set(models) == {"llama3.1", "nomic-embed-text", "qwen3"}
+    assert models["llama3.1"].pulls == 122100000
+    assert models["llama3.1"].parameter_sizes == ["8b", "70b", "405b"]
+    assert models["llama3.1"].capabilities == ["tools"]
+    assert models["nomic-embed-text"].capabilities == ["embedding"]
+    assert models["qwen3"].tags_count is not None
+
+
+def test_real_tag_page_excerpt(settings: Settings, fixtures_dir) -> None:
+    html = (fixtures_dir / "smollm2_tags_excerpt.html").read_text(encoding="utf-8")
+    tags = {tag.tag: tag for tag in OllamaCatalog(settings).parse_tags("smollm2", html)}
+    assert set(tags) == {"latest", "135m", "360m"}
+    assert tags["135m"].digest == "9077fe9d2ae1"
+    assert tags["135m"].size_bytes == 271000000
+    assert tags["135m"].size_display == "271MB"
+    assert tags["135m"].context_length == 8000
+    assert tags["135m"].input_types == ["text"]

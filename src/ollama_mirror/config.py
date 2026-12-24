@@ -63,10 +63,13 @@ class Settings(BaseSettings):
     max_concurrent_downloads: int = Field(default=3, ge=1, le=64)
     download_chunk_size: int = Field(default=1024 * 1024, ge=4096)
     download_retries: int = Field(default=4, ge=0, le=20)
+    disk_space_reserve_bytes: int = Field(default=1_000_000_000, ge=0)
 
     api_host: str = Field(default="127.0.0.1", min_length=1)
     api_port: int = Field(default=8765, ge=1, le=65535)
     api_cors_origins: list[str] = Field(default_factory=list)
+    api_auth_required: bool = True
+    api_allow_insecure_remote: bool = False
 
     webui_enabled: bool = True
     webui_session_ttl_hours: int = Field(default=12, ge=1, le=168)
@@ -126,9 +129,7 @@ class Settings(BaseSettings):
         for item in text.split(","):
             name, separator, host = item.strip().partition("=")
             if not separator or not name or not host:
-                raise ValueError(
-                    "Ollama deployments must use name=http://host:port entries"
-                )
+                raise ValueError("Ollama deployments must use name=http://host:port entries")
             deployments[name] = host
         return deployments
 

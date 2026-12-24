@@ -90,11 +90,7 @@ def _progress_callback(progress: Progress) -> Any:
             if event.message:
                 progress.console.print(event.message)
             return
-        key = ":".join(
-            part
-            for part in (event.target, event.digest or event.model or event.kind)
-            if part
-        )
+        key = ":".join(part for part in (event.target, event.digest or event.model or event.kind) if part)
         if key not in tasks:
             target = f"{event.target} " if event.target else ""
             description = f"{event.kind} {target}{event.model or ''} {event.digest[:12] if event.digest else ''}".strip()
@@ -124,9 +120,7 @@ def _print_ollama_results(results: list[OllamaOperationResult]) -> None:
     for item in results:
         if item.status == "failed":
             failed = True
-            console.print(
-                f"[red]{item.target} failed:[/] {item.model}: {item.error or 'unknown error'}"
-            )
+            console.print(f"[red]{item.target} failed:[/] {item.model}: {item.error or 'unknown error'}")
         else:
             console.print(f"[green]{item.target} {item.status}:[/] {item.model}")
     if failed:
@@ -134,7 +128,9 @@ def _print_ollama_results(results: list[OllamaOperationResult]) -> None:
 
 
 @app.callback(invoke_without_command=True)
-def main_callback(version: bool = typer.Option(False, "--version", is_eager=True, help="Show version and exit.")) -> None:
+def main_callback(
+    version: bool = typer.Option(False, "--version", is_eager=True, help="Show version and exit."),
+) -> None:
     if version:
         console.print(f"ollama-mirror {__version__}")
         raise typer.Exit()
@@ -160,8 +156,7 @@ def tui() -> None:
         settings = IsolatedSettings()
         settings.ensure_directories()
         console.print(
-            "[yellow]Starting with defaults so you can repair the configuration "
-            "in the TUI (press c).[/]"
+            "[yellow]Starting with defaults so you can repair the configuration in the TUI (press c).[/]"
         )
     run_tui(settings)
 
@@ -177,10 +172,16 @@ def serve(
     from .api.app import create_app
 
     settings = _settings()
+    settings = settings.model_copy(
+        update={
+            "api_host": host or settings.api_host,
+            "api_port": port or settings.api_port,
+        }
+    )
     uvicorn.run(
         create_app(settings),
-        host=host or settings.api_host,
-        port=port or settings.api_port,
+        host=settings.api_host,
+        port=settings.api_port,
         log_level=settings.log_level.lower(),
     )
 
@@ -220,9 +221,7 @@ def config_path() -> None:
 
 @config_app.command("show")
 def config_show(
-    file_only: bool = typer.Option(
-        False, "--file-only", help="Show only values stored in the config file."
-    ),
+    file_only: bool = typer.Option(False, "--file-only", help="Show only values stored in the config file."),
 ) -> None:
     """Show effective settings or the raw config file."""
     path = config_file_path()
@@ -286,9 +285,7 @@ def config_unset(
 @config_app.command("validate")
 def config_validate(
     offline: bool = typer.Option(False, "--offline", help="Skip network connectivity checks."),
-    file_only: bool = typer.Option(
-        False, "--file-only", help="Validate values from the config file only."
-    ),
+    file_only: bool = typer.Option(False, "--file-only", help="Validate values from the config file only."),
 ) -> None:
     """Validate configuration values and connectivity."""
     try:
@@ -405,9 +402,7 @@ def mirror_pull(
     async def run() -> list[str]:
         service = MirrorService(settings)
         with _new_progress() as progress:
-            result = await service.pull_to_mirror(
-                refs, progress=_progress_callback(progress), force=force
-            )
+            result = await service.pull_to_mirror(refs, progress=_progress_callback(progress), force=force)
         return [item.display_name for item in result]
 
     result = _run(run())
@@ -475,9 +470,7 @@ def mirror_backup(
     models: list[str] | None = typer.Argument(
         None, help="Model references to back up (default: the whole mirror)."
     ),
-    output: Path | None = typer.Option(
-        None, "--output", "-o", help="Archive path (.tar or .tar.gz)."
-    ),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Archive path (.tar or .tar.gz)."),
     force: bool = typer.Option(False, "--force", help="Overwrite an existing archive."),
     verify: bool = typer.Option(False, "--verify", help="Hash all blobs before writing the archive."),
 ) -> None:
@@ -535,9 +528,7 @@ def mirror_restore(
             )
             loaded: list[OllamaOperationResult] = []
             if into_ollama and results:
-                load_refs = _parse_refs(
-                    [item.reference or item.model for item in results], settings
-                )
+                load_refs = _parse_refs([item.reference or item.model for item in results], settings)
                 loaded = await service.import_to_ollama(
                     load_refs,
                     progress=_progress_callback(progress),
