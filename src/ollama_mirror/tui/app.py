@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -10,9 +11,10 @@ from typing import ClassVar
 
 from rich.text import Text
 from textual import work
-from textual.app import App, ComposeResult, SystemCommand
+from textual.app import App, ComposeResult, ScreenError, SystemCommand
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen, Screen
 from textual.widgets import (
     Button,
@@ -1281,13 +1283,16 @@ class MirrorApp(App[None]):
 
     def _reset_progress(self) -> None:
         self._progress_tasks.clear()
-        self.query_one("#progress", ProgressBar).update(total=1, progress=0)
+        with suppress(NoMatches, ScreenError):
+            self.query_one("#progress", ProgressBar).update(total=1, progress=0)
 
     def _set_status(self, message: str) -> None:
-        self.query_one("#status", Static).update(message)
+        with suppress(NoMatches, ScreenError):
+            self.query_one("#status", Static).update(message)
 
     def _write_log(self, message: str) -> None:
-        self.query_one("#log", RichLog).write(message)
+        with suppress(NoMatches, ScreenError):
+            self.query_one("#log", RichLog).write(message)
 
 
 def run_tui(settings: Settings | None = None) -> None:

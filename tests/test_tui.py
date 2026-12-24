@@ -365,6 +365,15 @@ async def test_tui_config_save(
     config_path = tmp_path / "config.toml"
     config_path.write_text('unknown_setting = "drop me"\n')
     monkeypatch.setenv(CONFIG_FILE_ENV, str(config_path))
+
+    async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
+        return []
+
+    async def fake_local(self, target: str | None = None) -> list[LocalModel]:
+        return []
+
+    monkeypatch.setattr(OllamaCatalog, "get_models", fake_models)
+    monkeypatch.setattr(MirrorService, "daemon_models", fake_local)
     app = MirrorApp(settings)
     async with app.run_test(size=(120, 50)) as pilot:
         await pilot.pause()
