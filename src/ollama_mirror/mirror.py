@@ -342,6 +342,10 @@ class MirrorStore:
             )
         ):
             raise MirrorError("Backup output must not be inside internal mirror directories")
+        if output.exists() and not force:
+            raise MirrorError(
+                f"Backup archive {output} already exists; use --force to overwrite"
+            )
 
         index = self._read_index()
         entries = self._select_entries(index, refs)

@@ -168,6 +168,8 @@ ollama-mirror mirror backup qwen3:4b llama3.2:3b -o open-models.tar
 ollama-mirror mirror backup --verify -o /mnt/usb/ollama-mirror.tar
 ```
 
+An existing archive is never overwritten unless you pass `--force`.
+
 Archives contain `backup.json`, an index, manifests and the required blobs.
 They do not contain the catalog cache, host-specific configuration, locks or
 partial downloads. Write the archive outside the mirror directory. Plain
@@ -355,6 +357,8 @@ models into Ollama unless you subsequently press `i`.
   Ollama models disk, plus space consumed by mirrored models.
 - The selection line shows selected model/tag counts and, where known, the
   combined download size.
+- The progress bar aggregates every blob downloaded or uploaded concurrently,
+  so it advances monotonically instead of jumping between individual blobs.
 - The TUI uses cached catalog/tag data and the mirror when offline. Tag details
   that were never cached require network access once.
 - Set `ollama_models_dir` (or `OLLAMA_MODELS`) when the Ollama model store is
