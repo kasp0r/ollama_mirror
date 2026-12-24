@@ -210,8 +210,11 @@ async def get_job(job_id: str, jobs: JobManager = Depends(get_jobs)) -> Job:
 
 @router.websocket("/jobs/{job_id}/events")
 async def job_events(websocket: WebSocket, job_id: str) -> None:
-    await websocket.accept()
     jobs: JobManager = websocket.app.state.jobs
+    if jobs.get(job_id) is None:
+        await websocket.close(code=1008, reason="Job not found")
+        return
+    await websocket.accept()
     try:
         async for event in jobs.subscribe(job_id):
             await websocket.send_json(event.model_dump(mode="json"))

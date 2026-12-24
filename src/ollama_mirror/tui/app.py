@@ -324,6 +324,7 @@ class MirrorApp(App[None]):
         self.selected_tags: set[str] = set()
         self.current_model: str | None = None
         self.busy = False
+        self._progress_tasks: dict[str, list[int]] = {}
         self.storage_stats: MirrorStats | None = None
         self.tags_by_model: dict[str, list[ModelTag]] = {}
         self.tag_by_name: dict[str, ModelTag] = {}
@@ -1247,15 +1248,27 @@ class MirrorApp(App[None]):
 
     # --------------------------------------------------------------- progress
     def _on_progress(self, event: ProgressEvent) -> None:
+        if event.kind == "status":
+            if event.message:
+                self._set_status(event.message)
+                self._write_log(event.message)
+            return
+        key = event.digest or event.model or event.kind
         if event.total:
+            task = self._progress_tasks.setdefault(key, [0, 0])
+            task[0] = min(event.completed, event.total)
+            task[1] = event.total
+            total = sum(item[1] for item in self._progress_tasks.values())
+            completed = sum(item[0] for item in self._progress_tasks.values())
             self.query_one("#progress", ProgressBar).update(
-                total=max(1, event.total), progress=min(event.completed, event.total)
+                total=max(1, total), progress=completed
             )
-        if event.message and (event.kind == "status" or event.completed == event.total):
+        if event.message and event.completed == event.total:
             self._set_status(event.message)
             self._write_log(event.message)
 
     def _reset_progress(self) -> None:
+        self._progress_tasks.clear()
         self.query_one("#progress", ProgressBar).update(total=1, progress=0)
 
     def _set_status(self, message: str) -> None:

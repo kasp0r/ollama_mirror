@@ -149,6 +149,23 @@ async def test_backup_output_protects_internal_paths(settings: Settings) -> None
     assert source.backup(settings.mirror_dir / "backup.tar").is_file()
 
 
+@respx.mock
+@pytest.mark.asyncio
+async def test_backup_overwrite_requires_force(settings: Settings, tmp_path: Path) -> None:
+    source, ref = await _seed_source(settings)
+    archive = tmp_path / "models.tar"
+    source.backup(archive, [ref])
+    original = archive.read_bytes()
+
+    # Without force, an existing archive must not be overwritten.
+    with pytest.raises(MirrorError, match="already exists"):
+        source.backup(archive, [ref])
+    assert archive.read_bytes() == original
+
+    # With force, the archive is replaced.
+    assert source.backup(archive, [ref], force=True) == archive
+
+
 def test_copy_from_requires_mirror_directory(settings: Settings, tmp_path: Path) -> None:
     with pytest.raises(MirrorError, match="not an ollama-mirror"):
         MirrorStore(settings).copy_from(tmp_path)

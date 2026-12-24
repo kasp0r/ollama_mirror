@@ -4,12 +4,18 @@ from pathlib import Path
 
 import pytest
 from rich.text import Text
-from textual.widgets import Input, Static
+from textual.widgets import Input, ProgressBar, Static
 
 from ollama_mirror.catalog import OllamaCatalog
 from ollama_mirror.config import CONFIG_FILE_ENV, Settings
 from ollama_mirror.config_service import read_config_data
-from ollama_mirror.models import CatalogModel, LocalModel, MirrorModel, ModelTag
+from ollama_mirror.models import (
+    CatalogModel,
+    LocalModel,
+    MirrorModel,
+    ModelTag,
+    ProgressEvent,
+)
 from ollama_mirror.service import MirrorService
 from ollama_mirror.tui.app import (
     ConfirmScreen,
@@ -578,3 +584,39 @@ async def test_command_palette_backup_restore(
         await pilot.click("#ok")
         await pilot.pause()
         assert restores == [backup_path]
+
+
+@pytest.mark.asyncio
+async def test_progress_aggregates_concurrent_downloads(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_models(self, refresh: bool = False, sort: str = "popular") -> list:
+        return []
+
+    monkeypatch.setattr(OllamaCatalog, "get_models", fake_models)
+    app = MirrorApp(settings)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        bar = app.query_one("#progress", ProgressBar)
+
+        def download(digest: str, completed: int, total: int) -> ProgressEvent:
+            return ProgressEvent(
+                kind="download", digest=digest, completed=completed, total=total
+            )
+
+        # Two blobs download concurrently; the bar must aggregate both rather
+        # than jumping between their individual totals.
+        app._on_progress(download("sha256:" + "a" * 64, 50, 100))
+        assert bar.total == 100
+        assert bar.progress == 50
+        app._on_progress(download("sha256:" + "b" * 64, 25, 50))
+        assert bar.total == 150
+        assert bar.progress == 75
+        app._on_progress(download("sha256:" + "a" * 64, 80, 100))
+        assert bar.total == 150
+        assert bar.progress == 105
+
+        # A new operation resets the aggregate.
+        app._reset_progress()
+        assert app._progress_tasks == {}
+        assert bar.progress == 0
