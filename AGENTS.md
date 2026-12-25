@@ -54,7 +54,8 @@ src/ollama_mirror/
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
   webui/             Session-protected WebUI API, SQLite credentials/sessions/
-                     audit log, merged tree read model, local HTML/CSS/JS assets
+                     audit log, merged tree read model, streaming backup/restore
+                     archives, local HTML/CSS/JS assets
   tui/               Textual UI (tree explorer with lazy-loaded tag leaves,
                      color/status markers, size-aware mirror confirmation,
                      command-palette backup/restore, config, storage,
@@ -110,6 +111,10 @@ ollama-mirror serve
 ./scripts/dev-webui.sh
 ./scripts/dev-webui.sh --reset-key
 
+# Real Docker Compose development server (persistent .dev/docker state)
+./scripts/dev-docker.sh
+./scripts/dev-docker.sh --stop
+
 # Docker (Linux host networking; mirror mounted at /data)
 docker build -t ollama-mirror:local .
 docker compose up -d --build api
@@ -159,6 +164,8 @@ docker compose --profile cli run --rm cli mirror list
   cache/catalog.json
   cache/tags/<model>.json
   state/webui.sqlite3
+  state/exports/       # completed WebUI backup archives
+  state/uploads/       # temporary streamed restore uploads
 ```
 
 ## Adding a feature
@@ -167,7 +174,7 @@ docker compose --profile cli run --rm cli mirror list
 2. Implement the operation in `MirrorService` (or a lower-level module).
 3. Expose it through CLI, API and TUI as appropriate.
 4. Add tests with mocked network/daemon.
-5. Update `README.md`, this file and `TODO.md`.
+5. Update `README.md`, this file, `TODO.md`, relevant diagrams and `MEMORY.md`.
 
 ## API/MCP notes
 
@@ -177,6 +184,10 @@ docker compose --profile cli run --rm cli mirror list
   and expose smoothed bandwidth/ETA when totals are known.
 - The WebUI uses separate `/api/v1/webui` routes with an SQLite-backed admin
   login, `HttpOnly`/`SameSite=Strict` sessions and CSRF-protected mutations.
+  Backup archives are streamed with `FileResponse` (including Range support);
+  restore uploads use raw request-body streaming to temporary files rather than
+  multipart or in-memory buffering. `webui_max_upload_bytes=0` disables the
+  application upload cap; reverse proxies must also allow large streaming bodies.
   Legacy `/api/v1` HTTP and WebSocket routes require the same generated admin
   key through `Authorization: Bearer <key>` when `api_auth_required` is true
   (the default). Successful Bearer verification is cached only against the

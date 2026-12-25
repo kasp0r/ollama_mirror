@@ -10,6 +10,9 @@ const state = {
   expanded: new Set(),
   loadingTags: new Set(),
   jobs: [],
+  mirrorTagCount: 0,
+  restoreFile: null,
+  uploadInProgress: false,
   treeLoading: false,
   jobsLoading: false,
   toastTimer: null,
@@ -82,6 +85,7 @@ async function api(path, options = {}) {
 
 function showLogin() {
   state.session = null;
+  closeDrawer();
   $("app-view").hidden = true;
   $("login-view").hidden = false;
   $("admin-key").value = "";
@@ -125,6 +129,8 @@ function renderStats(data) {
   $("stat-bytes").textContent = formatBytes(data.stats.total_bytes);
   $("stat-free").textContent = formatBytes(data.stats.free_bytes);
   $("stat-online").textContent = state.models.filter((model) => model.online).length;
+  state.mirrorTagCount = data.stats.model_count;
+  renderActions();
 }
 
 function renderWarnings(warnings) {
@@ -318,6 +324,10 @@ function renderActions() {
   $("selection-summary").textContent = `${count} tag${count === 1 ? "" : "s"} selected · ${known ? formatBytes(bytes) : "size unknown"}`;
   $("mirror-button").disabled = !count;
   $("import-button").disabled = !count || !state.targets.size;
+  $("backup-selection").textContent = count
+    ? `${count} selected tag${count === 1 ? "" : "s"} · ${known ? formatBytes(bytes) : "size unknown"}`
+    : `All mirrored tags (${state.mirrorTagCount})`;
+  $("backup-create-button").disabled = state.mirrorTagCount === 0;
 }
 
 async function submitOperation(kind) {
@@ -407,8 +417,133 @@ function renderJobs() {
     const failureText = failures.map((item) => `${item.target || "target"}/${item.model}: ${item.error || "failed"}`).join("; ");
     card.append(element("div", "job-message", failureText || job.error || job.message));
     card.append(element("div", "job-models", job.models.join(", ")));
+    const archive = job.result && job.result.archive;
+    if (archive && job.status === "succeeded") {
+      const download = element("a", "", `Download ${archive.filename} (${formatBytes(archive.size_bytes)})`);
+      download.href = archive.download_url;
+      download.setAttribute("download", archive.filename);
+      card.append(download);
+    }
     container.append(card);
   });
+  renderBackupArtifacts();
+}
+
+function openDrawer() {
+  renderActions();
+  renderBackupArtifacts();
+  $("drawer-overlay").hidden = false;
+  $("backup-drawer").hidden = false;
+  $("drawer-close-button").focus();
+}
+
+function closeDrawer() {
+  $("drawer-overlay").hidden = true;
+  $("backup-drawer").hidden = true;
+}
+
+function renderBackupArtifacts() {
+  const container = $("backup-artifacts");
+  container.replaceChildren();
+  state.jobs.filter((job) => job.status === "succeeded" && job.result && job.result.archive).forEach((job) => {
+    const archive = job.result.archive;
+    const card = element("div", "backup-artifact");
+    const link = element("a", "", `Download ${archive.filename}`);
+    link.href = archive.download_url;
+    link.setAttribute("download", archive.filename);
+    card.append(link, element("span", "", `${formatBytes(archive.size_bytes)} · job ${job.id.slice(0, 8)}`));
+    container.append(card);
+  });
+}
+
+async function createBackup() {
+  const models = [...state.selected].sort();
+  const verify = $("backup-verify").checked;
+  const scope = models.length ? `${models.length} selected tag(s)` : "the entire mirror";
+  if (!window.confirm(`Create a backup of ${scope}?${verify ? " Every blob will be hashed first." : ""}`)) return;
+  $("backup-create-button").disabled = true;
+  try {
+    const job = await api("/api/v1/webui/backup", {
+      method: "POST",
+      body: { models, verify },
+    });
+    state.jobs = [job, ...state.jobs.filter((item) => item.id !== job.id)];
+    renderJobs();
+    toast(`Backup job ${job.id.slice(0, 8)} started`);
+    await Promise.all([loadJobs(), loadAudit()]);
+  } catch (error) {
+    toast(`Backup failed to start: ${error.message}`, true);
+  } finally {
+    renderActions();
+  }
+}
+
+function selectRestoreFile(file) {
+  if (!file) return;
+  state.restoreFile = file;
+  $("restore-file-info").textContent = `${file.name} · ${formatBytes(file.size)}`;
+  $("restore-upload-progress").value = 0;
+  $("restore-upload-stats").textContent = "";
+  $("restore-upload-button").disabled = !file.size || state.uploadInProgress;
+}
+
+function uploadRestore() {
+  const file = state.restoreFile;
+  if (!file || !file.size || state.uploadInProgress) return;
+  if (!window.confirm(`Upload ${file.name} (${formatBytes(file.size)}) and restore it into the mirror?`)) return;
+  state.uploadInProgress = true;
+  $("restore-upload-button").disabled = true;
+  $("restore-upload-button").textContent = "Uploading…";
+  const progress = $("restore-upload-progress");
+  progress.hidden = false;
+  progress.value = 0;
+  const stats = $("restore-upload-stats");
+  const started = performance.now();
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", `/api/v1/webui/restore?name=${encodeURIComponent(file.name)}`);
+  xhr.setRequestHeader("Content-Type", "application/octet-stream");
+  xhr.setRequestHeader("X-CSRF-Token", state.session.csrf_token);
+  xhr.setRequestHeader("Accept", "application/json");
+  xhr.upload.addEventListener("progress", (event) => {
+    if (!event.lengthComputable) {
+      stats.textContent = `${formatBytes(event.loaded)} uploaded · ETA unknown`;
+      return;
+    }
+    progress.value = Math.min(1, event.loaded / event.total);
+    const elapsed = Math.max(0.001, (performance.now() - started) / 1000);
+    const rate = event.loaded / elapsed;
+    const remaining = Math.max(0, event.total - event.loaded);
+    stats.textContent = `${formatBytes(event.loaded)} / ${formatBytes(event.total)} · ${formatBytes(rate)}/s · ${formatEta(rate > 0 ? remaining / rate : null)}`;
+  });
+  xhr.addEventListener("load", () => {
+    state.uploadInProgress = false;
+    $("restore-upload-button").textContent = "Upload and restore";
+    $("restore-upload-button").disabled = false;
+    let body = {};
+    try { body = JSON.parse(xhr.responseText); } catch (_error) { /* handled below */ }
+    if (xhr.status < 200 || xhr.status >= 300) {
+      if (xhr.status === 401) showLogin();
+      stats.textContent = "";
+      toast(`Restore upload failed: ${body.detail || `HTTP ${xhr.status}`}`, true);
+      return;
+    }
+    progress.value = 1;
+    stats.textContent = `${formatBytes(file.size)} uploaded · restore job running`;
+    state.jobs = [body, ...state.jobs.filter((item) => item.id !== body.id)];
+    renderJobs();
+    toast("Archive uploaded; restore started");
+    Promise.all([loadJobs(), loadAudit()]).catch((error) => toast(error.message, true));
+  });
+  const failed = () => {
+    state.uploadInProgress = false;
+    $("restore-upload-button").textContent = "Upload and restore";
+    $("restore-upload-button").disabled = false;
+    stats.textContent = "Upload interrupted";
+    toast("Restore upload was interrupted", true);
+  };
+  xhr.addEventListener("error", failed);
+  xhr.addEventListener("abort", failed);
+  xhr.send(file);
 }
 
 async function loadAudit() {
@@ -452,6 +587,27 @@ async function initialize() {
     showLogin();
   });
   $("refresh-button").addEventListener("click", () => loadTree(true));
+  $("backup-restore-button").addEventListener("click", openDrawer);
+  $("drawer-close-button").addEventListener("click", closeDrawer);
+  $("drawer-overlay").addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("backup-drawer").hidden) closeDrawer();
+  });
+  $("backup-create-button").addEventListener("click", createBackup);
+  $("restore-file").addEventListener("change", (event) => selectRestoreFile(event.target.files[0]));
+  $("restore-upload-button").addEventListener("click", uploadRestore);
+  const dropzone = $("restore-dropzone");
+  dropzone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    dropzone.classList.add("dragging");
+  });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
+  dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("dragging");
+    selectRestoreFile(event.dataTransfer.files[0]);
+  });
   $("model-filter").addEventListener("input", renderTree);
   $("clear-selection-button").addEventListener("click", () => { state.selected.clear(); renderTree(); renderActions(); });
   $("select-visible-button").addEventListener("click", () => {

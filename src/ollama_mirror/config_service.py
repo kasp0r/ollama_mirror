@@ -73,6 +73,7 @@ EDITABLE_FIELDS: tuple[tuple[str, str], ...] = (
     ("webui_session_ttl_hours", "WebUI session lifetime (hours)"),
     ("webui_cookie_secure", "Require HTTPS for the WebUI session cookie"),
     ("webui_audit_retention_days", "WebUI audit retention (days)"),
+    ("webui_max_upload_bytes", "Maximum WebUI restore upload bytes (0 = unlimited)"),
     ("log_level", "Log level"),
 )
 

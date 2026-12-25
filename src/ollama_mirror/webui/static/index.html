@@ -31,6 +31,7 @@
         <p class="muted">Open model repository and deployment console</p>
       </div>
       <div class="account">
+        <button id="backup-restore-button" class="secondary">Backup / Restore</button>
         <span id="account-name"></span>
         <button id="logout-button" class="secondary">Log out</button>
       </div>
@@ -106,6 +107,37 @@
       </div>
     </section>
   </div>
+
+  <div id="drawer-overlay" class="drawer-overlay" hidden></div>
+  <aside id="backup-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="backup-drawer-title" hidden>
+    <div class="drawer-heading">
+      <div><h2 id="backup-drawer-title">Backup &amp; Restore</h2><p class="muted">Portable mirror archives</p></div>
+      <button id="drawer-close-button" class="secondary" aria-label="Close backup and restore">×</button>
+    </div>
+
+    <section class="drawer-section">
+      <h3>Create backup</h3>
+      <p id="backup-selection" class="muted">All mirrored tags</p>
+      <label class="check-label"><input id="backup-verify" type="checkbox" checked> Verify every manifest and blob before writing</label>
+      <button id="backup-create-button" class="primary full">Create backup archive</button>
+      <p class="hint">Uses selected tags, or the entire mirror when nothing is selected. Verification is slower but recommended.</p>
+      <div id="backup-artifacts" class="backup-artifacts"></div>
+    </section>
+
+    <section class="drawer-section">
+      <h3>Restore from file</h3>
+      <label id="restore-dropzone" class="dropzone" for="restore-file">
+        <input id="restore-file" type="file" accept=".tar,.tar.gz,.tgz" hidden>
+        <strong>Drop a backup archive here</strong>
+        <span>or click to browse (.tar, .tar.gz, .tgz)</span>
+      </label>
+      <p id="restore-file-info" class="file-info">No archive selected</p>
+      <progress id="restore-upload-progress" max="1" value="0" hidden></progress>
+      <p id="restore-upload-stats" class="job-stats"></p>
+      <button id="restore-upload-button" class="primary full" disabled>Upload and restore</button>
+      <p class="hint">Files are streamed directly to the server, not loaded into browser memory. The server validates archive paths and every manifest/blob digest before updating the mirror index.</p>
+    </section>
+  </aside>
 
   <div id="toast" class="toast" role="status" hidden></div>
 </body>

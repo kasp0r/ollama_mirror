@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
+import os
+import shutil
+import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from ..api.schemas import ModelOperationRequest, OllamaOperationRequest
 from ..config import Settings
 from ..jobs import JobManager
-from ..models import Job
+from ..models import Job, JobStatus
 from ..service import MirrorService, parse_refs
-from .schemas import AuditEntry, LoginRequest, SessionResponse, WebUITreeResponse
+from .schemas import AuditEntry, BackupRequest, LoginRequest, SessionResponse, WebUITreeResponse
 from .state import WebUISession, WebUIState
 from .tree import build_webui_tree
 
@@ -191,6 +196,187 @@ async def audit(
     _session: WebUISession = Depends(current_session),
 ) -> list[dict[str, Any]]:
     return await asyncio.to_thread(_state(request).list_audit, limit)
+
+
+@router.post("/backup", response_model=Job)
+async def backup(
+    request: Request,
+    body: BackupRequest,
+    session: WebUISession = Depends(write_session),
+) -> Job:
+    service = _service(request)
+    manager = _jobs(request)
+    settings = _settings(request)
+    refs = parse_refs(body.models, service.settings) if body.models else None
+    exports = settings.state_dir / "exports"
+    exports.mkdir(parents=True, exist_ok=True)
+    model_names = [ref.display_name for ref in refs] if refs else ["<all mirrored>"]
+
+    async def runner(context: Any) -> dict[str, Any]:
+        output = exports / f"{context.job_id}.tar"
+        try:
+            await service.backup_mirror(output, refs, verify=body.verify, progress=context.progress_callback)
+        except Exception:
+            output.unlink(missing_ok=True)
+            raise
+        return {
+            "models": model_names,
+            "archive": {
+                "filename": f"ollama-mirror-backup-{context.job_id[:8]}.tar",
+                "size_bytes": output.stat().st_size,
+                "download_url": f"/api/v1/webui/backup/{context.job_id}/download",
+            },
+        }
+
+    job = await manager.submit("webui.mirror.backup", model_names, runner)
+    ip, user_agent = _client_info(request)
+    await asyncio.to_thread(
+        _state(request).audit,
+        username=session.username,
+        action="backup.create",
+        detail=f"job={job.id} models={', '.join(model_names)} verify={body.verify}",
+        success=True,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return job
+
+
+@router.get("/backup/{job_id}/download")
+async def download_backup(
+    request: Request,
+    job_id: str,
+    session: WebUISession = Depends(current_session),
+) -> FileResponse:
+    job = _jobs(request).get(job_id)
+    archive = (job.result or {}).get("archive", {}) if job else {}
+    if job is None or job.kind != "webui.mirror.backup" or job.status != JobStatus.succeeded or not archive:
+        raise HTTPException(status_code=404, detail="Backup archive not found")
+    exports = (_settings(request).state_dir / "exports").resolve()
+    path = (exports / f"{job.id}.tar").resolve()
+    if path.parent != exports or not path.is_file():
+        raise HTTPException(status_code=404, detail="Backup archive not found")
+    ip, user_agent = _client_info(request)
+    await asyncio.to_thread(
+        _state(request).audit,
+        username=session.username,
+        action="backup.download",
+        detail=f"job={job.id} bytes={path.stat().st_size}",
+        success=True,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return FileResponse(
+        path,
+        filename=str(archive["filename"]),
+        media_type="application/x-tar",
+    )
+
+
+@router.post("/restore", response_model=Job)
+async def restore(
+    request: Request,
+    name: str = Query(default="backup.tar", min_length=1, max_length=255),
+    session: WebUISession = Depends(write_session),
+) -> Job:
+    """Stream a restore archive to disk without buffering it in memory."""
+    settings = _settings(request)
+    state = _state(request)
+    service = _service(request)
+    manager = _jobs(request)
+    archive_name = Path(name).name[:255] or "backup.tar"
+    maximum = settings.webui_max_upload_bytes
+    length_header = request.headers.get("content-length")
+    try:
+        declared_size = int(length_header) if length_header is not None else None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length") from exc
+    if declared_size is not None and declared_size < 0:
+        raise HTTPException(status_code=400, detail="Invalid Content-Length")
+    if maximum and declared_size is not None and declared_size > maximum:
+        raise HTTPException(status_code=413, detail="Restore archive exceeds upload limit")
+    if declared_size is not None:
+        free = shutil.disk_usage(settings.state_dir).free
+        required = declared_size + settings.disk_space_reserve_bytes
+        if free < required:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"Not enough free space for the uploaded archive: need "
+                    f"{required} bytes including reserve, {free} available"
+                ),
+            )
+
+    uploads = settings.state_dir / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    upload_id = uuid.uuid4().hex
+    temporary = uploads / f".{upload_id}.part"
+    archive_path = uploads / f"{upload_id}.tar"
+    size = 0
+    sha256 = hashlib.sha256()
+    next_disk_check = 64 * 1024 * 1024
+    try:
+        with temporary.open("wb") as handle:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if declared_size is not None and size > declared_size:
+                    raise HTTPException(status_code=400, detail="Upload exceeds declared Content-Length")
+                if maximum and size > maximum:
+                    raise HTTPException(status_code=413, detail="Restore archive exceeds upload limit")
+                if size >= next_disk_check:
+                    usage = await asyncio.to_thread(shutil.disk_usage, settings.state_dir)
+                    if usage.free < settings.disk_space_reserve_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Upload would leave insufficient free disk space",
+                        )
+                    next_disk_check += 64 * 1024 * 1024
+                sha256.update(chunk)
+                await asyncio.to_thread(handle.write, chunk)
+        if declared_size is not None and size != declared_size:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Upload truncated: expected {declared_size} bytes, got {size}",
+            )
+        os.replace(temporary, archive_path)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        archive_path.unlink(missing_ok=True)
+        raise
+
+    async def runner(context: Any) -> dict[str, Any]:
+        try:
+            results = await service.restore_mirror(archive_path, progress=context.progress_callback)
+            return {
+                "models": [item.model for item in results],
+                "results": [item.model_dump(mode="json") for item in results],
+                "upload": {
+                    "filename": archive_name,
+                    "size_bytes": size,
+                    "sha256": sha256.hexdigest(),
+                },
+            }
+        finally:
+            archive_path.unlink(missing_ok=True)
+
+    try:
+        job = await manager.submit("webui.mirror.restore", [archive_name], runner)
+    except Exception:
+        archive_path.unlink(missing_ok=True)
+        raise
+    ip, user_agent = _client_info(request)
+    await asyncio.to_thread(
+        state.audit,
+        username=session.username,
+        action="mirror.restore",
+        detail=(f"job={job.id} archive={archive_name} bytes={size} sha256={sha256.hexdigest()}"),
+        success=True,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return job
 
 
 @router.post("/mirror", response_model=Job)

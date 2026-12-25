@@ -161,8 +161,8 @@ model using only the TUI, including clear error messages when offline.
 - [ ] Add rate limiting and structured access logs.
 - [ ] Add pagination to catalog/mirror list responses.
 - [ ] Add `ETag`/cache headers for catalog responses.
-- [ ] Add authenticated streaming backup/restore endpoints with size limits
-      (the CLI intentionally keeps filesystem paths local to the caller).
+- [x] Add authenticated streaming backup/restore endpoints with optional size
+      limits, chunked downloads and HTTP Range support.
 - [ ] Decide whether mirroring should use the existing `Job` abstraction or a
       dedicated persistent queue. Requirements: queued models/tags,
       configurable concurrency, priorities, pause/resume/cancel, per-item
@@ -191,6 +191,10 @@ reconnects.
       into a lazy-loaded tree.
 - [x] Add authenticated mirror/import actions and live bytes, bandwidth and ETA.
 - [x] Add an isolated auto-reloading WebUI development launcher.
+- [x] Add an isolated Docker Compose development launcher with health checks.
+- [x] Smoke-test Docker auth, live tree, backup download/Range and restore upload.
+- [x] Add a Backup/Restore drawer with whole-mirror or selected-tag archives,
+      drag/drop streaming uploads, large-file progress and resumable downloads.
 - [ ] Add browser end-to-end tests (Playwright) for login, tree and job views.
 - [x] Extend generated-key/Bearer authentication to the legacy API and protect
       remote binds with an explicit insecure-override requirement.

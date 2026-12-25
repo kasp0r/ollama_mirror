@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     webui_session_ttl_hours: int = Field(default=12, ge=1, le=168)
     webui_cookie_secure: bool = False
     webui_audit_retention_days: int = Field(default=90, ge=1, le=3650)
+    webui_max_upload_bytes: int = Field(
+        default=0, ge=0, description="Maximum restore upload size; 0 is unlimited"
+    )
 
     log_level: str = "INFO"
 
