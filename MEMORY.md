@@ -28,7 +28,9 @@ directly.
 - **FastAPI:** `ollama-mirror serve`, OpenAPI at `/docs`, background jobs and
   WebSocket progress.
 - **WebUI:** local HTML/CSS/JS served at `/webui` by the same FastAPI process and
-  Docker container. No Node.js build or CDN is needed.
+  Docker container. No Node.js build or CDN is needed. Includes authenticated
+  configuration editing with shared TUI/CLI validation, effective-value display
+  and environment-override warnings; changes require service restart.
 
 ## Core architecture
 
@@ -117,6 +119,9 @@ Git/Docker.
 - Operations panel with percent, completed/total bytes, bandwidth and ETA.
 - Persistent access/change audit table for logins, logouts, catalog access,
   mirror/import and backup/restore actions.
+- **Configuration drawer:** edits the TUI's editable `OLLAMA_MIRROR_*` settings,
+  validates schema/connectivity, atomically writes TOML and audits validate/save
+  operations without logging values. It does not hot-reload the running process.
 - **Backup/Restore drawer:** backup selected tags or the entire mirror, optional
   full verification, and download links in the drawer/Operations panel.
 - Restore supports drag/drop and file selection for `.tar`, `.tar.gz` and `.tgz`.
@@ -166,7 +171,7 @@ Useful commands: `make check`, `make build`, `make hooks`, `pre-commit run
 
 ## Validation and release state
 
-- 96 tests currently cover unit/service/API/WebUI behavior, real HTML parser
+- 97 tests currently cover unit/service/API/WebUI behavior, real HTML parser
   fixtures, authentication, streaming uploads/downloads and an actual archive
   round-trip through the mirror service.
 - CI runs Ruff lint/format, mypy, tests and wheel/sdist builds on Python

@@ -193,6 +193,7 @@ reconnects.
 - [x] Add an isolated auto-reloading WebUI development launcher.
 - [x] Add an isolated Docker Compose development launcher with health checks.
 - [x] Smoke-test Docker auth, live tree, backup download/Range and restore upload.
+- [x] Add an authenticated WebUI configuration editor sharing TUI editable fields, validation and audit logging.
 - [x] Add a Backup/Restore drawer with whole-mirror or selected-tag archives,
       drag/drop streaming uploads, large-file progress and resumable downloads.
 - [ ] Add browser end-to-end tests (Playwright) for login, tree and job views.

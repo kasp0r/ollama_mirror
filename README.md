@@ -471,6 +471,8 @@ docker compose up -d --build api
 docker compose logs api
 ```
 
+![Ollama Mirror WebUI](docs/images/webui-screenshot.png)
+
 On the first startup with an empty WebUI database, the service logs a generated
 key for the `admin` user. It is shown only at generation time. To replace a lost
 key and revoke all existing browser sessions:
@@ -483,6 +485,18 @@ docker compose exec api ollama-mirror webui reset-key
 
 `ollama-mirror webui info` shows the URL and state database path.
 
+### WebUI configuration editor
+
+Open **Config** in the WebUI to edit the same settings exposed by the TUI:
+mirror/Ollama paths and deployment URLs, catalog/registry URLs, download and
+upload limits, API/WebUI behavior, logging and disk-reserve settings. The
+editor loads the active effective values, flags environment-variable overrides,
+runs the shared validation/connectivity checks, and writes the TOML file
+atomically. Configuration changes require restarting `serve` or the container;
+the running process deliberately does not hot-reload partial settings. Env
+overrides still take precedence after restart. Validate and save operations are
+audited without recording field values.
+
 The WebUI provides:
 
 - A lazy-loaded tree of online catalog families and tags, merged with exact
@@ -494,8 +508,12 @@ The WebUI provides:
   bandwidth and estimated time remaining when the total size is known.
 - A **Backup / Restore drawer** for creating portable archives from selected
   tags or the whole mirror, downloading them, and restoring dropped files.
+- A **Configuration drawer** with the same editable `OLLAMA_MIRROR_*` fields
+  as the TUI, including effective values, environment-override warnings,
+  validation and connectivity checks.
 - Mirror storage summaries and a persistent table of logins, logouts, catalog
-  access/refreshes, mirror requests, imports, backups and restores.
+  access/refreshes, mirror requests, imports, backups, restores and config
+  changes.
 
 ### Backup and restore files
 
@@ -774,42 +792,43 @@ generated admin key through HTTP Bearer authentication.
 
 ```mermaid
 sequenceDiagram
-    actor U as User
-    participant M as MirrorService
-    participant J as JobManager / progress callback
-    participant R as Ollama Registry
-    participant MD as Mirror disk
-    participant O as Selected Ollama target
-    participant OD as Target model disk
+    autonumber
+    actor User
+    participant Mirror as MirrorService
+    participant Jobs as JobManager
+    participant Registry as Ollama Registry
+    participant Disk as Mirror disk
+    participant Target as Selected Ollama target
+    participant TargetDisk as Target model disk
 
-    U->>M: mirror pull model:tag
-    M->>R: GET manifest
-    R-->>M: manifest, config and layers
-    M->>R: GET blobs (resumable)
-    R-->>M: blob data
-    M->>M: Verify SHA-256 digests
-    M->>MD: Atomically write blobs, manifest and index
-    M-->>J: Per-blob download events
-    J-->>U: Aggregate bytes, bandwidth and ETA
+    User->>Mirror: Mirror model tag
+    Mirror->>Registry: Get manifest
+    Registry-->>Mirror: Manifest, config and layers
+    Mirror->>Registry: Download blobs using resumable requests
+    Registry-->>Mirror: Blob data
+    Mirror->>Mirror: Verify SHA 256 digests
+    Mirror->>Disk: Atomically write blobs, manifest and index
+    Mirror-->>Jobs: Publish per blob download events
+    Jobs-->>User: Aggregate bytes, bandwidth and ETA
 
-    Note over U,OD: Later, without internet; the mirror host must reach each target
-    U->>M: mirror import model:tag with one or more targets
-    M->>MD: Read and verify manifest and blobs
+    Note over User,TargetDisk: Later, without internet. The mirror host must reach the selected target.
+    User->>Mirror: Import model into one or more targets
+    Mirror->>Disk: Read and verify manifest and blobs
     loop Each selected target independently
         alt Target is unreachable
-            M-->>J: Failed result for this target only
+            Mirror-->>Jobs: Record failure for this target only
         else Target is reachable
-            M->>O: HEAD /api/blobs/{digest}
+            Mirror->>Target: Check whether blob digest exists
             alt Blob is missing
-                M->>O: POST /api/blobs/{digest}
-                M-->>J: Per-target upload events
+                Mirror->>Target: Upload blob
+                Mirror-->>Jobs: Publish upload progress
             end
-            M->>O: POST /api/create
-            O->>OD: Store the model
-            M-->>J: Created/exists result for this target
+            Mirror->>Target: Create model
+            Target->>TargetDisk: Store model
+            Mirror-->>Jobs: Record created or existing result
         end
     end
-    J-->>U: Per-target outcomes and transfer statistics
+    Jobs-->>User: Per target outcomes and transfer statistics
 ```
 
 ## How offline restore works

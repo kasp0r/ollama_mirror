@@ -13,6 +13,8 @@ const state = {
   mirrorTagCount: 0,
   restoreFile: null,
   uploadInProgress: false,
+  configLoading: false,
+  configValues: {},
   treeLoading: false,
   jobsLoading: false,
   toastTimer: null,
@@ -429,17 +431,109 @@ function renderJobs() {
   renderBackupArtifacts();
 }
 
-function openDrawer() {
+function openDrawer(id) {
+  closeDrawers();
+  $("drawer-overlay").hidden = false;
+  $(id).hidden = false;
+  const first = $(id).querySelector("input, button");
+  if (first) first.focus();
+}
+
+function closeDrawers() {
+  $("drawer-overlay").hidden = true;
+  $("backup-drawer").hidden = true;
+  $("config-drawer").hidden = true;
+}
+
+function openBackupDrawer() {
   renderActions();
   renderBackupArtifacts();
-  $("drawer-overlay").hidden = false;
-  $("backup-drawer").hidden = false;
-  $("drawer-close-button").focus();
+  openDrawer("backup-drawer");
 }
 
 function closeDrawer() {
-  $("drawer-overlay").hidden = true;
-  $("backup-drawer").hidden = true;
+  closeDrawers();
+}
+
+function configInputId(name) {
+  return `cfg-${name.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+}
+
+function renderConfigResult(message, kind = "") {
+  const result = $("config-result");
+  result.textContent = message || "";
+  result.className = `config-result ${kind}`.trim();
+}
+
+async function loadConfig() {
+  if (state.configLoading) return;
+  state.configLoading = true;
+  renderConfigResult("Loading configuration…", "");
+  try {
+    const data = await api("/api/v1/webui/config");
+    state.configValues = {};
+    const container = $("config-fields");
+    container.replaceChildren();
+    data.fields.forEach((field) => {
+      state.configValues[field.name] = field.value;
+      const wrapper = element("label", "config-field");
+      wrapper.htmlFor = configInputId(field.name);
+      wrapper.append(element("span", "", `${field.label} (${field.name})`));
+      const input = element("input");
+      input.id = configInputId(field.name);
+      input.value = field.value;
+      input.spellcheck = false;
+      input.autocomplete = "off";
+      input.dataset.name = field.name;
+      wrapper.append(input);
+      container.append(wrapper);
+    });
+    $("config-path").textContent = `File: ${data.path}`;
+    $("config-env").textContent = data.env_overrides.length
+      ? `Environment variables override this file: ${data.env_overrides.join(", ")}`
+      : "No OLLAMA_MIRROR_* environment overrides detected.";
+    renderConfigResult("Configuration loaded. Changes require a service restart.", "ok");
+  } catch (error) {
+    renderConfigResult(`Could not load configuration: ${error.message}`, "error");
+  } finally {
+    state.configLoading = false;
+  }
+}
+
+function collectConfigValues() {
+  const values = {};
+  $("config-fields").querySelectorAll("input[data-name]").forEach((input) => {
+    values[input.dataset.name] = input.value;
+  });
+  return values;
+}
+
+async function validateConfig(showNetwork = true) {
+  renderConfigResult("Validating configuration…", "");
+  try {
+    const result = await api(`/api/v1/webui/config/validate?check_network=${showNetwork}`, { method: "POST", body: { values: collectConfigValues() } });
+    const lines = result.checks.map((check) => `${check.ok ? "✓" : check.warning ? "!" : "✗"} ${check.name}: ${check.message}`);
+    lines.push(result.valid ? "Configuration is valid." : "Configuration has errors.");
+    renderConfigResult(lines.join("\n"), result.valid ? "ok" : "error");
+    return result.valid;
+  } catch (error) {
+    renderConfigResult(`Validation failed: ${error.message}`, "error");
+    return false;
+  }
+}
+
+async function saveConfig(event) {
+  event.preventDefault();
+  $("config-save-button").disabled = true;
+  try {
+    const response = await api("/api/v1/webui/config", { method: "POST", body: { values: collectConfigValues() } });
+    renderConfigResult(response.message, "ok");
+    await loadAudit();
+  } catch (error) {
+    renderConfigResult(`Save failed: ${error.message}`, "error");
+  } finally {
+    $("config-save-button").disabled = false;
+  }
 }
 
 function renderBackupArtifacts() {
@@ -587,11 +681,15 @@ async function initialize() {
     showLogin();
   });
   $("refresh-button").addEventListener("click", () => loadTree(true));
-  $("backup-restore-button").addEventListener("click", openDrawer);
+  $("backup-restore-button").addEventListener("click", openBackupDrawer);
+  $("config-button").addEventListener("click", () => { openDrawer("config-drawer"); loadConfig(); });
+  $("config-close-button").addEventListener("click", closeDrawer);
+  $("config-form").addEventListener("submit", saveConfig);
+  $("config-validate-button").addEventListener("click", () => validateConfig(true));
   $("drawer-close-button").addEventListener("click", closeDrawer);
   $("drawer-overlay").addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !$("backup-drawer").hidden) closeDrawer();
+    if (event.key === "Escape" && (!$("backup-drawer").hidden || !$("config-drawer").hidden)) closeDrawer();
   });
   $("backup-create-button").addEventListener("click", createBackup);
   $("restore-file").addEventListener("change", (event) => selectRestoreFile(event.target.files[0]));
