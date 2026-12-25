@@ -1,5 +1,13 @@
 # Ollama Mirror
 
+**Keep open Ollama models available even when the internet—or the registry—is not.**
+
+Ollama Mirror is an offline-first model repository for the open model library. It downloads models once into a verified, content-addressed local store, preserves them as durable backups, and loads them into one or more Ollama deployments when you need them—without requiring access to the upstream registry.
+
+For an individual user, it is a personal model vault. For a team or lab, it becomes a LAN distribution point for Ollama deployments. The same workflows are available through an authenticated WebUI, interactive TUI, CLI and automation API.
+
+![Ollama Mirror WebUI](docs/images/webui-screenshot.png)
+
 [![CI](https://github.com/kasp0r/ollama_mirror/actions/workflows/ci.yml/badge.svg)](https://github.com/kasp0r/ollama_mirror/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -7,13 +15,63 @@
 > affiliated with, endorsed by, or maintained by Ollama or any model publisher.
 > Use it at your own risk. See [DISCLAIMER.md](DISCLAIMER.md).
 
-Mirror the [Ollama open model library](https://ollama.com/library) to central
-local storage and restore models into one or more Ollama deployments when you
-are offline.
+## Why Ollama Mirror?
+
+- **Mirror once, use repeatedly.** Download open models before connectivity is lost, then recreate them from local storage.
+- **Distribute across multiple daemons.** Push selected mirrored tags to a local daemon, a lab server or a remote LAN target without each daemon downloading them again.
+- **Protect against upstream and local failures.** Content-addressed storage, resumable transfers, SHA-256 verification and portable backup archives preserve the models you depend on.
+- **Keep operations visible and controlled.** See online, mirrored and installed status; track bytes, bandwidth and ETA; and review audited actions in the WebUI.
+- **Use the interface that fits the job.** Work interactively in the TUI, automate with the CLI, inspect visually in the WebUI or integrate through the HTTP API.
 
 The default mirror location is **`./data/ollama_mirror`** (the same example
 used in `.env.example`) and is configurable with `OLLAMA_MIRROR_MIRROR_DIR`.
 Change it to a location suitable for your system.
+
+### What it is—and is not
+
+Ollama Mirror is a cache, backup vault and orchestration layer for Ollama open
+models. It is **not an OCI registry**, does **not** host or run models itself,
+and does not write directly to an Ollama daemon's model directory. It restores
+models through the Ollama HTTP API. Your daemons remain responsible for model
+execution.
+
+### Choose an interface
+
+| Interface | Best for |
+|-----------|----------|
+| WebUI | Visual catalog browsing, multi-daemon deployment, backup/restore and audit history |
+| TUI | Fast interactive discovery, tag selection and keyboard-driven operations |
+| CLI | Scripts, shell workflows, automation and repeatable operations |
+| HTTP API | Service integration, LAN clients and future MCP tooling |
+
+### Security and trust boundaries
+
+| Component | Trust model |
+|-----------|-------------|
+| Ollama registry | Untrusted transport; every downloaded blob and manifest is digest-verified. |
+| Backup archives | Treated as untrusted input; paths, member types and SHA-256/size inventories are validated before restore writes anything. |
+| Ollama daemons | Trusted to store and run models. Ollama Mirror never writes directly to their model directories; it uploads blobs and calls `/api/create`. |
+| WebUI | Protected by a generated admin key, hashed sessions/credentials, CSRF protection and login throttling. |
+| Legacy API | Requires the same generated key as a Bearer credential by default. Disable it only behind an explicitly trusted boundary. |
+| LAN access | Use TLS, a VPN, or an authenticated reverse proxy. The API containing admin credentials must not travel as plaintext over an untrusted network. |
+
+The WebUI and API are orchestration tools, not model sandboxes. Model safety
+depends on the daemon, model publisher and your own isolation choices.
+Backup archives are also not encrypted by Ollama Mirror; protect them like
+other sensitive model assets.
+
+### Compatibility and support
+
+| Area | Support status |
+|------|----------------|
+| Operating systems | Linux is the supported and CI-tested platform. Docker on Linux is supported. macOS is expected to work but is not CI-tested. Native Windows is not currently supported because mirror locking uses Unix `fcntl`. |
+| Python | 3.11 and 3.12. CI tests both on Linux. |
+| Ollama daemon | Tested with Ollama 0.40.25. Compatibility requires the daemon HTTP API (`/api/version`, `/api/tags`, `/api/show`, `/api/blobs/*`, `/api/create`); older or modified daemons may behave differently. |
+| Model content | Standard Ollama library manifests, including GGUF layers, are the primary target. The small `smollm2:135m` model has been mirrored, imported, run, backed up and restored. Vision/projector and uncommon multi-layer layouts still need broader real-daemon validation. |
+| Cloud-tagged models | Hidden by default. They are published for cloud-hosted Ollama infrastructure and are generally not useful for local offline execution. |
+| Registries | `registry.ollama.ai` is the supported upstream. `registry_url` can select a compatible registry, but private registry authentication and per-reference registry selection are not currently supported. |
+| Browsers | Modern Chromium, Firefox and Safari. The WebUI uses no CDN or Node.js runtime. |
+| Horizontal scaling | A single mirror can serve multiple daemons, but concurrent writers should use separate mirror directories or accept last-writer-wins index updates; distributed coordination is not yet implemented. |
 
 ## Primary use cases
 
@@ -42,14 +100,27 @@ ollama-mirror mirror import qwen3:4b --target default
 ollama-mirror mirror import qwen3:4b --target office --target edge
 ```
 
-The FastAPI service exposes the same operation as a background job for LAN
-automation. Each target receives blobs through its own Ollama HTTP API, and an
-offline target does not block the others. The repository host must be able to
-reach each selected daemon; the targets do not need internet access.
+### Choosing your path
+
+| Goal | Use this path |
+|------|---------------|
+| Keep a personal offline copy | `mirror pull`, then `mirror backup --verify` |
+| Load one model into this host's Ollama daemon | `mirror pull`, then `mirror import` |
+| Keep several daemons on one LAN in sync | Configure `ollama_deployments`, then repeat `--target` for each daemon |
+| Recover on a fresh machine | Restore a verified backup, then import it into Ollama |
+| Share models with another machine without internet | Copy an archive or mirror directory, restore it, then import |
+| Automate imports or backups | WebUI job API or Legacy API with Bearer authentication |
+| Explore what is mirrored and installed | TUI or authenticated WebUI |
+
+Each target receives blobs through its own Ollama HTTP API, and an offline
+target does not block the others. The FastAPI service exposes the same
+operation as an authenticated background job for LAN automation. This is a LAN
+distribution workflow, not Ollama pull-through caching: targets never fetch
+directly from Ollama Mirror, and the repository host must be able to reach
+each selected daemon.
 
 Ollama Mirror is **not an OCI registry** and targets do not pull from it
-directly. It orchestrates blob upload and model creation through each daemon's
-API. Remote LAN clients must use the generated admin key as an API Bearer
+directly. Remote LAN clients must use the generated admin key as an API Bearer
 credential. Use TLS (normally through a reverse proxy) so keys, sessions and
 model operations are not sent in plaintext.
 
@@ -84,7 +155,55 @@ model operations are not sent in plaintext.
 - Authenticated WebUI with a model/tag tree, per-daemon status, mirror/import
   actions, live bandwidth and ETA, and a persistent access/change audit log.
 
-## Installation
+## Why not just…?
+
+| Alternative | Where it fits | What Ollama Mirror adds |
+|-------------|---------------|------------------------|
+| `ollama pull` on every daemon | Simple online installation | One shared verified cache, offline restore, central visibility and one-click/multi-target deployment |
+| OCI registry proxy/cache | Organizations already operating a registry | No OCI registry required; pushes through each daemon's Ollama API instead of teaching it a new pull protocol |
+| Copying `$OLLAMA_MODELS` between hosts | Emergency file-level migration | Verified manifests/blobs, safe multi-target restore, no direct writes into a running daemon's model store |
+| Plain `tar` of `blobs/` | Minimal personal backup | Resumable downloads, integrity checks, restore validation, model metadata and a guided workflow |
+| Re-downloading after model loss | When internet is always available | Predictable offline recovery and bandwidth reuse across daemons |
+
+Choose a registry proxy if your infrastructure already standardizes on OCI
+distribution. Choose Ollama Mirror when the problem is keeping open Ollama
+models available and deployable across machines without depending on the public
+registry at restore time.
+
+## Troubleshooting
+
+| Symptom | Likely cause | What to do |
+|---------|--------------|------------|
+| `Connection refused` from CLI or WebUI | Ollama or the Mirror service is not listening | Run `ollama-mirror daemon targets`; check `ollama serve`, `docker compose ps`, and the configured host/port. |
+| `401 Unauthorized` from API or WebUI | Missing/wrong Bearer key or expired/invalid session | Retrieve the key from the first service log or run `ollama-mirror webui reset-key`; WebUI login uses the same key. |
+| `401` in Docker after restart | Container started from an older volume or the key was rotated | Check the current container logs or reset the key; sessions do not survive key rotation. |
+| Mirror import says `not in the mirror` | Wrong tag or mirror omitted it | Run `ollama-mirror mirror list`; mirror the exact `model:tag` first. |
+| `--target office` reports unknown deployment | Name mismatch or missing config | Check `ollama_deployments`, restart the service, then run `daemon targets`. |
+| One target fails while others succeed | Daemon offline, auth/network policy, disk pressure, or incompatible model | Fix only that target and retry; per-target results preserve successful imports. Check the daemon log and `df -h`. |
+| Checksum or digest mismatch | Corrupt blob/cache/manifest | Run `ollama-mirror mirror verify`; delete the offending mirror entry and pull again. Do not edit blobs manually. |
+| `no space left on device` before/during download | Mirror filesystem is full or reserve is too high | Free space, move `OLLAMA_MIRROR_MIRROR_DIR`, or lower `disk_space_reserve_bytes` if appropriate. |
+| Catalog is empty or tags are missing | Upstream HTML changed, no tags cached yet, or network blocked | Run `ollama-mirror catalog refresh`; inspect `ollama-mirror catalog list`; enable verbose logs. |
+| Cloud-only models are invisible | Cloud tags are hidden by default | Press `C` in the TUI or set `OLLAMA_MIRROR_INCLUDE_CLOUD=true`; they may not be deployable locally. |
+| WebUI works locally but not from LAN | Service is bound to `127.0.0.1` or firewall/reverse proxy blocks it | Bind `0.0.0.0` explicitly, open the port, and preferably place the service behind TLS. Never publish legacy API without authentication. |
+| WebSocket jobs do not update | Reverse proxy strips upgrades or times out | Enable WebSocket proxying and adequate read timeouts (`Upgrade`/`Connection` headers). |
+| Backup restore is refused | Archive failed path/type/digest validation, or tag exists with different content | Validate the archive source, restore to a clean mirror, or use `--force` only after confirming the intended overwrite. |
+| Model imports but daemon cannot load it | Unsupported/incomplete model format or daemon bug | Check `ollama show <model>` and daemon logs; report the architecture and Ollama version with a small reproduction model. |
+
+## Troubleshooting checklist
+
+1. Is the upstream network reachable from the mirror host?
+2. Is each selected Ollama daemon reachable from the mirror host?
+3. Is there enough disk space for remaining blobs plus the configured reserve?
+4. Is the requested tag present in the mirror with `mirror list`?
+5. Do `mirror verify` and, where relevant, `mirror backup --verify` pass?
+6. Are API/WebUI requests carrying the generated Bearer key?
+7. Do Docker logs contain the first-start admin key or an explicit startup error?
+
+## Install from source
+
+Requirements: Python 3.11+, enough disk space for the models you plan to keep,
+and network access to `registry.ollama.ai` and `ollama.com` while mirroring or
+refreshing the catalog. An Ollama daemon is only required to load models.
 
 ```bash
 git clone https://github.com/kasp0r/ollama_mirror.git
@@ -94,8 +213,9 @@ source .venv/bin/activate
 pip install -e '.[dev]'
 ```
 
-Python 3.11+ is required. The mirror directory should be on a filesystem with
-plenty of free space (model blobs can be tens or hundreds of GB).
+The mirror directory can be tens or hundreds of GB. Configure it with
+`OLLAMA_MIRROR_MIRROR_DIR` before the first mirror operation if the default is
+not suitable.
 
 ## Quick start
 
@@ -470,8 +590,6 @@ docker compose up -d --build api
 # Retrieve the one-time generated admin key:
 docker compose logs api
 ```
-
-![Ollama Mirror WebUI](docs/images/webui-screenshot.png)
 
 On the first startup with an empty WebUI database, the service logs a generated
 key for the `admin` user. It is shown only at generation time. To replace a lost
