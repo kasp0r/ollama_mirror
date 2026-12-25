@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
+import tarfile
+import time
 
 import httpx
 import pytest
@@ -16,6 +20,7 @@ from ollama_mirror.models import (
     ModelTag,
     OllamaDeploymentInventory,
     ProgressEvent,
+    TransferResult,
 )
 from ollama_mirror.service import MirrorService
 from ollama_mirror.webui.state import WebUIState
@@ -26,6 +31,17 @@ def _login(client: TestClient, key: str) -> str:
     response = client.post("/api/v1/webui/auth/login", json={"username": "admin", "key": key})
     assert response.status_code == 200
     return response.json()["csrf_token"]
+
+
+def _wait_for_job(client: TestClient, job_id: str) -> dict:
+    for _ in range(100):
+        jobs = client.get("/api/v1/webui/jobs").json()
+        job = next(item for item in jobs if item["id"] == job_id)
+        if job["status"] in {"succeeded", "failed", "cancelled"}:
+            assert job["status"] == "succeeded", job.get("error")
+            return job
+        time.sleep(0.01)
+    raise AssertionError(f"Job {job_id} did not finish")
 
 
 @respx.mock
@@ -189,3 +205,142 @@ def test_tree_merges_online_mirror_and_daemon_tags(settings: Settings) -> None:
     assert not tags["8b"].online
     assert tags["8b"].mirrored
     assert tags["8b"].deployments == {"default": False}
+
+
+def test_webui_backup_streams_download_and_audits(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = WebUIState(settings).bootstrap_admin()
+    assert key is not None
+    payload = b"small-but-streamed-backup"
+
+    async def fake_backup(self, output, refs=None, force: bool = False, verify: bool = False, progress=None):
+        output.write_bytes(payload)
+        if progress:
+            progress(
+                ProgressEvent(
+                    kind="backup",
+                    completed=len(payload),
+                    total=len(payload),
+                    message="backed up",
+                )
+            )
+        return output
+
+    monkeypatch.setattr(MirrorService, "backup_mirror", fake_backup)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        csrf = _login(client, key)
+        response = client.post(
+            "/api/v1/webui/backup",
+            json={"models": [], "verify": True},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert response.status_code == 200
+        job = _wait_for_job(client, response.json()["id"])
+        archive = job["result"]["archive"]
+        assert archive["size_bytes"] == len(payload)
+
+        download = client.get(archive["download_url"])
+        assert download.status_code == 200
+        assert download.content == payload
+        assert download.headers["content-length"] == str(len(payload))
+        assert "attachment" in download.headers["content-disposition"]
+        partial = client.get(archive["download_url"], headers={"Range": "bytes=0-4"})
+        assert partial.status_code == 206
+        assert partial.content == payload[:5]
+        assert partial.headers["content-range"].endswith(f"/{len(payload)}")
+        actions = [item["action"] for item in client.get("/api/v1/webui/audit").json()]
+        assert "backup.create" in actions
+        assert "backup.download" in actions
+
+        client.cookies.clear()
+        assert client.get(archive["download_url"]).status_code == 401
+
+
+def test_webui_restore_streams_upload_and_cleans_temporary_file(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = WebUIState(settings).bootstrap_admin()
+    assert key is not None
+    payload = b"large-restore-chunk" * 250_000  # 4.75 MB, multiple streamed chunks
+    received = {}
+    upload_path = None
+
+    async def fake_restore(self, archive, refs=None, force: bool = False, progress=None):
+        nonlocal upload_path
+        upload_path = archive
+        received["data"] = archive.read_bytes()
+        return [
+            TransferResult(
+                key="registry.test/library/qwen3:4b",
+                model="qwen3:4b",
+                reference="registry.test/library/qwen3:4b",
+                status="restored",
+            )
+        ]
+
+    monkeypatch.setattr(MirrorService, "restore_mirror", fake_restore)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        csrf = _login(client, key)
+        midpoint = len(payload) // 2
+        response = client.post(
+            "/api/v1/webui/restore?name=backup.tar",
+            content=iter((payload[:midpoint], payload[midpoint:])),
+            headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        )
+        assert response.status_code == 200
+        job = _wait_for_job(client, response.json()["id"])
+        assert received["data"] == payload
+        assert upload_path is not None and not upload_path.exists()
+        assert job["result"]["upload"]["size_bytes"] == len(payload)
+        assert job["result"]["upload"]["sha256"] == hashlib.sha256(payload).hexdigest()
+        assert job["result"]["results"][0]["status"] == "restored"
+        actions = [item["action"] for item in client.get("/api/v1/webui/audit").json()]
+        assert "mirror.restore" in actions
+
+
+def test_webui_restore_enforces_upload_limit(settings: Settings) -> None:
+    settings = settings.model_copy(update={"webui_max_upload_bytes": 10})
+    key = WebUIState(settings).bootstrap_admin()
+    assert key is not None
+    app = create_app(settings)
+    with TestClient(app) as client:
+        csrf = _login(client, key)
+        response = client.post(
+            "/api/v1/webui/restore?name=too-large.tar",
+            content=b"more-than-ten-bytes",
+            headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        )
+        assert response.status_code == 413
+        assert client.get("/api/v1/webui/jobs").json() == []
+
+
+def test_webui_backup_restore_round_trip_with_real_store(settings: Settings) -> None:
+    key = WebUIState(settings).bootstrap_admin()
+    assert key is not None
+    app = create_app(settings)
+    with TestClient(app) as client:
+        csrf = _login(client, key)
+        response = client.post(
+            "/api/v1/webui/backup",
+            json={"models": [], "verify": True},
+            headers={"X-CSRF-Token": csrf},
+        )
+        backup = _wait_for_job(client, response.json()["id"])
+        archive = backup["result"]["archive"]
+        downloaded = client.get(archive["download_url"])
+        assert downloaded.status_code == 200
+        with tarfile.open(fileobj=io.BytesIO(downloaded.content)) as archive_file:
+            assert {"backup.json", "index.json"} <= set(archive_file.getnames())
+
+        response = client.post(
+            "/api/v1/webui/restore?name=round-trip.tar",
+            content=downloaded.content,
+            headers={"X-CSRF-Token": csrf, "Content-Type": "application/octet-stream"},
+        )
+        assert response.status_code == 200
+        restored = _wait_for_job(client, response.json()["id"])
+        assert restored["result"]["results"] == []
+        assert restored["result"]["upload"]["size_bytes"] == len(downloaded.content)

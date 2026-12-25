@@ -9,6 +9,14 @@ from pydantic import BaseModel, Field
 from ..models import MirrorStats, OllamaDeploymentStatus
 
 
+class BackupRequest(BaseModel):
+    models: list[str] = Field(
+        default_factory=list,
+        description="Tags to back up; empty means the whole mirror",
+    )
+    verify: bool = True
+
+
 class LoginRequest(BaseModel):
     username: str = Field(default="admin", min_length=1, max_length=64)
     key: str = Field(min_length=1, max_length=256)

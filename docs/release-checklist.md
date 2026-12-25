@@ -26,10 +26,13 @@ The test used `.dev/release-test`, which is excluded from Git and Docker.
 
 - [ ] Mirror a multi-GB model, interrupt it, restart and verify resumed bytes.
 - [ ] Test a vision/projector or multi-layer model, or document the limitation.
-- [ ] Run a fresh-volume Docker container and validate first-key retrieval,
-      WebUI login and an offline import through the container.
+- [x] Start a fresh-volume development Docker container and validate health,
+      first-key retrieval, API Bearer auth, WebUI login, catalog/daemon tree,
+      backup download/Range requests and restore upload (`scripts/dev-docker.sh`).
+- [ ] Exercise a fresh Docker volume with a real offline model import.
 - [ ] Run browser smoke tests for login/logout, key reset, tree loading,
-      mirror/import, progress/ETA and per-target errors.
+      mirror/import, backup download, drag/drop restore, progress/ETA and
+      per-target errors.
 - [ ] Verify remote LAN access over TLS with API Bearer and WebUI credentials.
 - [ ] Build the wheel/sdist, install the wheel into a clean environment and
       repeat a CLI/WebUI smoke test.

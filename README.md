@@ -492,8 +492,38 @@ The WebUI provides:
   failures isolated in the same way as the CLI/API.
 - Live operation progress showing percent, completed/total bytes, smoothed
   bandwidth and estimated time remaining when the total size is known.
+- A **Backup / Restore drawer** for creating portable archives from selected
+  tags or the whole mirror, downloading them, and restoring dropped files.
 - Mirror storage summaries and a persistent table of logins, logouts, catalog
-  access/refreshes, mirror requests and import requests.
+  access/refreshes, mirror requests, imports, backups and restores.
+
+### Backup and restore files
+
+Open **Backup / Restore** in the WebUI header. Backup uses the current tag
+selection, or the entire mirror when no tags are selected. Optional full
+verification hashes every blob before the archive is written. Completed backups
+have a download link in the drawer and Operations panel.
+
+Restore accepts `.tar`, `.tar.gz` and `.tgz` files by drag/drop or file picker.
+The browser streams the file with `XMLHttpRequest.send(file)` and shows upload
+bytes, bandwidth and ETA. It does not read the archive into memory. The server
+streams the body to a temporary file, validates the archive, restores it as a
+background job, and removes the uploaded temporary file afterward. Backup
+downloads are chunked and support HTTP Range requests for resumable downloads.
+
+`webui_max_upload_bytes = 0` means no application-level upload limit (the
+default); set a positive byte limit if needed. The normal disk reserve also
+applies to declared upload sizes. If a reverse proxy is used, enable large
+request bodies and streaming there too. For nginx, for example:
+
+```nginx
+client_max_body_size 0;
+proxy_request_buffering off;
+```
+
+Increase proxy timeouts for slow uploads/downloads. Backup download entries use
+in-memory job history, so download the archive before restarting the service.
+The archive itself is stored under `state/exports` on the mirror volume.
 
 Credentials, sessions and audit history are stored in
 `<mirror_dir>/state/webui.sqlite3`. Admin keys use salted PBKDF2-SHA256 hashes;
@@ -592,6 +622,7 @@ webui_enabled = true
 webui_session_ttl_hours = 12
 webui_cookie_secure = false
 webui_audit_retention_days = 90
+webui_max_upload_bytes = 0
 
 [ollama_deployments]
 office = "http://192.168.1.20:11434"
@@ -622,6 +653,7 @@ mode `0600`; a previous version is kept as `config.toml.bak`.
 | `OLLAMA_MIRROR_WEBUI_SESSION_TTL_HOURS` | `12` |
 | `OLLAMA_MIRROR_WEBUI_COOKIE_SECURE` | `false` |
 | `OLLAMA_MIRROR_WEBUI_AUDIT_RETENTION_DAYS` | `90` |
+| `OLLAMA_MIRROR_WEBUI_MAX_UPLOAD_BYTES` | `0` (unlimited) |
 
 ## Architecture
 
@@ -660,6 +692,7 @@ flowchart LR
     subgraph Persistence["Persistent local state"]
         MirrorDisk[("Mirror disk<br/>./data/ollama_mirror")]
         StateDB[("state/webui.sqlite3<br/>hashed credentials and sessions<br/>audit history")]
+        ArchiveFiles[("Archive files<br/>state/exports and uploads")]
     end
 
     subgraph Online["Internet - needed only for discovery and mirroring"]
@@ -679,6 +712,7 @@ flowchart LR
     CLI --> Service
     Store --> MirrorDisk
     State --> StateDB
+    HTTP -->|"stream backup and restore archives"| ArchiveFiles
     Service --> Registry
     Service --> Catalog
     Service -->|"offline blob upload + create"| Default
@@ -721,11 +755,11 @@ sequenceDiagram
     S-->>W: Merged model/tag tree
     W-->>B: Online, mirror and per-target status
 
-    A->>B: Select tags and mirror/import targets
+    A->>B: Select tags/targets or open Backup & Restore
     B->>W: POST operation + session cookie + CSRF token
     W->>DB: Validate session + audit administrative change
     W->>J: Submit background operation
-    J->>S: Mirror or import selected models
+    J->>S: Mirror, import, backup or restore models
     J-->>B: Percent, bytes, bandwidth, ETA and per-target results
     B->>W: GET audit history
     W->>DB: Read access/change events
@@ -829,6 +863,25 @@ only a browser refresh. Set `OLLAMA_MIRROR_DEV_DIR` to use a different isolated
 data directory. The script binds to localhost by default. Remote development
 requires an explicit `--host` override; use TLS before sending admin keys over
 an untrusted network.
+
+### Docker development server
+
+Build and start the real Compose API/WebUI container with isolated state:
+
+```bash
+./scripts/dev-docker.sh
+# WebUI: http://127.0.0.1:8766/webui (native dev server uses :8765)
+
+./scripts/dev-docker.sh --no-build       # reuse the current image
+./scripts/dev-docker.sh --reset-key      # replace the container admin key
+./scripts/dev-docker.sh --stop           # stop container, preserve .dev/docker
+```
+
+The launcher waits for the health endpoint, prints first-run admin-key details
+and leaves the container running for manual testing. State is persistent in
+`.dev/docker`; the normal mirror/config are not modified. Use `--host 0.0.0.0`
+for explicit LAN testing and `--port` to change the port. The script currently
+uses Linux host networking, matching `compose.yaml`.
 
 ### Release automation
 

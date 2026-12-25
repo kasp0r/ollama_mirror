@@ -373,7 +373,7 @@ class MirrorStore:
         }
         if output.resolve() in protected_paths:
             raise MirrorError("Backup output must not overwrite mirror metadata or configuration")
-        if any(
+        in_internal_directory = any(
             _path_within(output, directory)
             for directory in (
                 self.settings.blobs_dir,
@@ -382,7 +382,9 @@ class MirrorStore:
                 self.settings.locks_dir,
                 self.settings.state_dir,
             )
-        ):
+        )
+        in_webui_exports = _path_within(output, self.settings.state_dir / "exports")
+        if in_internal_directory and not in_webui_exports:
             raise MirrorError("Backup output must not be inside internal mirror directories")
         if output.exists() and not force:
             raise MirrorError(f"Backup archive {output} already exists; use --force to overwrite")
