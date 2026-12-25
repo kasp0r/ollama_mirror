@@ -15,11 +15,29 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 
 from ..api.schemas import ModelOperationRequest, OllamaOperationRequest
-from ..config import Settings
+from ..config import Settings, config_file_path
+from ..config_service import (
+    EDITABLE_FIELDS,
+    ConfigError,
+    effective_values,
+    env_overrides,
+    validate_settings,
+    write_config_data,
+)
 from ..jobs import JobManager
 from ..models import Job, JobStatus
 from ..service import MirrorService, parse_refs
-from .schemas import AuditEntry, BackupRequest, LoginRequest, SessionResponse, WebUITreeResponse
+from .schemas import (
+    AuditEntry,
+    BackupRequest,
+    ConfigRequest,
+    ConfigSaveResponse,
+    ConfigValidationResponse,
+    LoginRequest,
+    SessionResponse,
+    WebUIConfigResponse,
+    WebUITreeResponse,
+)
 from .state import WebUISession, WebUIState
 from .tree import build_webui_tree
 
@@ -141,6 +159,125 @@ async def logout(request: Request, session: WebUISession = Depends(write_session
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/")
     return response
+
+
+def _config_display_value(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    if isinstance(value, dict):
+        return ", ".join(f"{key}={item}" for key, item in value.items())
+    return str(value)
+
+
+def _config_response(settings: Settings) -> WebUIConfigResponse:
+    values = effective_values(settings)
+    fields = []
+    for name, label in EDITABLE_FIELDS:
+        annotation = Settings.model_fields[name].annotation
+        fields.append(
+            {
+                "name": name,
+                "label": label,
+                "type": str(annotation),
+                "value": _config_display_value(values.get(name)),
+            }
+        )
+    return WebUIConfigResponse(path=str(config_file_path()), fields=fields, env_overrides=env_overrides())
+
+
+@router.get("/config", response_model=WebUIConfigResponse)
+async def config_get(
+    request: Request, session: WebUISession = Depends(current_session)
+) -> WebUIConfigResponse:
+    response = _config_response(_settings(request))
+    ip, user_agent = _client_info(request)
+    await asyncio.to_thread(
+        _state(request).audit,
+        username=session.username,
+        action="config.view",
+        detail="Viewed editable configuration metadata",
+        success=True,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return response
+
+
+@router.post("/config/validate", response_model=ConfigValidationResponse)
+async def config_validate(
+    request: Request,
+    body: ConfigRequest,
+    check_network: bool = True,
+    session: WebUISession = Depends(write_session),
+) -> ConfigValidationResponse:
+    ip, user_agent = _client_info(request)
+    try:
+        result = await validate_settings(body.values, check_network=check_network, path=config_file_path())
+    except Exception as exc:
+        await asyncio.to_thread(
+            _state(request).audit,
+            username=session.username,
+            action="config.validate",
+            detail=f"Validation crashed: {exc}",
+            success=False,
+            ip=ip,
+            user_agent=user_agent,
+        )
+        raise HTTPException(status_code=400, detail=f"Validation failed: {exc}") from exc
+    await asyncio.to_thread(
+        _state(request).audit,
+        username=session.username,
+        action="config.validate",
+        detail=f"fields={','.join(sorted(body.values))} valid={result.valid}",
+        success=result.valid,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return ConfigValidationResponse(
+        valid=result.valid,
+        path=result.path,
+        checks=[check.model_dump(mode="json") for check in result.checks],
+    )
+
+
+@router.post("/config", response_model=ConfigSaveResponse)
+async def config_save(
+    request: Request,
+    body: ConfigRequest,
+    session: WebUISession = Depends(write_session),
+) -> ConfigSaveResponse:
+    ip, user_agent = _client_info(request)
+    try:
+        path = await asyncio.to_thread(write_config_data, body.values, config_file_path(), False)
+    except (ConfigError, OSError) as exc:
+        await asyncio.to_thread(
+            _state(request).audit,
+            username=session.username,
+            action="config.update",
+            detail=f"Save failed: {exc}",
+            success=False,
+            ip=ip,
+            user_agent=user_agent,
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await asyncio.to_thread(
+        _state(request).audit,
+        username=session.username,
+        action="config.update",
+        detail=f"fields={','.join(sorted(body.values))}",
+        success=True,
+        ip=ip,
+        user_agent=user_agent,
+    )
+    return ConfigSaveResponse(
+        path=str(path),
+        restart_required=True,
+        message="Saved. Restart ollama-mirror for changes to take effect.",
+    )
 
 
 @router.get("/tree", response_model=WebUITreeResponse)

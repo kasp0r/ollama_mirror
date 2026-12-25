@@ -3,10 +3,48 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
 from ..models import MirrorStats, OllamaDeploymentStatus
+
+
+class ConfigRequest(BaseModel):
+    values: dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfigField(BaseModel):
+    name: str
+    label: str
+    type: str
+    value: str
+
+
+class WebUIConfigResponse(BaseModel):
+    path: str
+    fields: list[ConfigField]
+    env_overrides: list[str] = Field(default_factory=list)
+    restart_required: bool = True
+
+
+class ConfigCheckResponse(BaseModel):
+    name: str
+    ok: bool
+    message: str
+    warning: bool = False
+
+
+class ConfigValidationResponse(BaseModel):
+    valid: bool
+    path: str
+    checks: list[ConfigCheckResponse]
+
+
+class ConfigSaveResponse(BaseModel):
+    path: str
+    restart_required: bool = True
+    message: str
 
 
 class BackupRequest(BaseModel):

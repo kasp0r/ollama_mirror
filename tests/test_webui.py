@@ -344,3 +344,56 @@ def test_webui_backup_restore_round_trip_with_real_store(settings: Settings) -> 
         restored = _wait_for_job(client, response.json()["id"])
         assert restored["result"]["results"] == []
         assert restored["result"]["upload"]["size_bytes"] == len(downloaded.content)
+
+
+def test_webui_config_get_validate_save_and_audit(
+    settings: Settings, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ollama_mirror.config import CONFIG_FILE_ENV
+    from ollama_mirror.config_service import read_config_data
+
+    config_path = tmp_path / "config.toml"
+    monkeypatch.setenv(CONFIG_FILE_ENV, str(config_path))
+    key = WebUIState(settings).bootstrap_admin()
+    assert key is not None
+    app = create_app(settings)
+    with TestClient(app) as client:
+        csrf = _login(client, key)
+        response = client.get("/api/v1/webui/config")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["path"] == str(config_path)
+        assert any(field["name"] == "ollama_host" for field in payload["fields"])
+        values = {field["name"]: field["value"] for field in payload["fields"]}
+        assert values["ollama_host"] == "http://ollama.test"
+
+        # Invalid port fails cleanly and is audited.
+        values["api_port"] = "70000"
+        invalid = client.post(
+            "/api/v1/webui/config/validate?check_network=false",
+            json={"values": values},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert invalid.status_code == 200
+        assert invalid.json()["valid"] is False
+
+        # Save a valid complete editable set.
+        values["api_port"] = "9000"
+        saved = client.post(
+            "/api/v1/webui/config",
+            json={"values": values},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert saved.status_code == 200
+        assert saved.json()["restart_required"] is True
+        assert read_config_data(config_path)["api_port"] == 9000
+
+        valid = client.post(
+            "/api/v1/webui/config/validate?check_network=false",
+            json={"values": values},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert valid.status_code == 200
+        assert valid.json()["valid"] is True
+        actions = [item["action"] for item in client.get("/api/v1/webui/audit").json()]
+        assert {"config.view", "config.validate", "config.update"} <= set(actions)

@@ -217,6 +217,23 @@ td.result-failed { color: var(--red); }
 }
 .toast.error-toast { border-color: var(--red); color: var(--red); }
 
+.config-drawer { width: min(46rem, 100vw); }
+.drawer-heading + * { margin-top: 1rem; }
+.drawer-heading { position: sticky; top: -1.2rem; background: var(--surface); z-index: 1; padding: .2rem 0 .8rem; }
+.config-path { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+.env-warning { color: var(--yellow); font-size: .82rem; white-space: pre-wrap; }
+.config-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .65rem 1rem; max-height: calc(100vh - 13rem); overflow: auto; padding-right: .2rem; }
+.config-field { display: grid; gap: .25rem; align-content: start; }
+.config-field label { color: var(--muted); font-size: .78rem; }
+.config-field input { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .82rem; }
+.config-actions { display: flex; gap: .6rem; margin-top: .8rem; }
+.config-result { margin-top: .8rem; padding: .6rem .7rem; border: 1px solid var(--border); border-radius: 8px; font-size: .82rem; white-space: pre-wrap; }
+.config-result:empty { display: none; }
+.config-result.ok { border-color: var(--primary); color: var(--primary); }
+.config-result.warn { border-color: var(--yellow); color: var(--yellow); }
+.config-result.error { border-color: var(--red); color: var(--red); }
+@media (max-width: 720px) { .config-fields { grid-template-columns: 1fr; } }
+
 .drawer-overlay {
   position: fixed;
   inset: 0;

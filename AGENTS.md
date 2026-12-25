@@ -54,8 +54,8 @@ src/ollama_mirror/
   jobs.py            In-process background job manager for the API
   api/               FastAPI app, routes, request schemas
   webui/             Session-protected WebUI API, SQLite credentials/sessions/
-                     audit log, merged tree read model, streaming backup/restore
-                     archives, local HTML/CSS/JS assets
+                     audit log, config editor, merged tree read model, streaming
+                     backup/restore archives, local HTML/CSS/JS assets
   tui/               Textual UI (tree explorer with lazy-loaded tag leaves,
                      color/status markers, size-aware mirror confirmation,
                      command-palette backup/restore, config, storage,

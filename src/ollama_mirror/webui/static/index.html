@@ -31,6 +31,7 @@
         <p class="muted">Open model repository and deployment console</p>
       </div>
       <div class="account">
+        <button id="config-button" class="secondary">Config</button>
         <button id="backup-restore-button" class="secondary">Backup / Restore</button>
         <span id="account-name"></span>
         <button id="logout-button" class="secondary">Log out</button>
@@ -107,6 +108,23 @@
       </div>
     </section>
   </div>
+
+  <aside id="config-drawer" class="drawer config-drawer" role="dialog" aria-modal="true" aria-labelledby="config-drawer-title" hidden>
+    <div class="drawer-heading">
+      <div><h2 id="config-drawer-title">Configuration</h2><p class="muted">Edit OLLAMA_MIRROR_* settings</p></div>
+      <button id="config-close-button" class="secondary" aria-label="Close configuration">×</button>
+    </div>
+    <p id="config-path" class="config-path"></p>
+    <p id="config-env" class="env-warning"></p>
+    <form id="config-form">
+      <div id="config-fields" class="config-fields"></div>
+      <div class="config-actions">
+        <button id="config-validate-button" type="button" class="secondary">Validate</button>
+        <button id="config-save-button" type="submit" class="primary">Save changes</button>
+      </div>
+    </form>
+    <div id="config-result" class="config-result" role="status"></div>
+  </aside>
 
   <div id="drawer-overlay" class="drawer-overlay" hidden></div>
   <aside id="backup-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="backup-drawer-title" hidden>
